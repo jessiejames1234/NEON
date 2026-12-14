@@ -4,6 +4,11 @@ const loginTab = document.querySelector("#login-tab");
 const registerTab = document.querySelector("#register-tab");
 const loginForm = document.querySelector("#login-form");
 const registerForm = document.querySelector("#register-form");
+const forgotForm = document.querySelector("#forgot-form");
+const resetForm = document.querySelector("#reset-form");
+const forgotPasswordTrigger = document.querySelector("#forgot-password-trigger");
+const forgotBackButton = document.querySelector("#forgot-back-button");
+const resetCancelButton = document.querySelector("#reset-cancel-button");
 const authMessage = document.querySelector("#auth-message");
 const menuUsername = document.querySelector("#menu-username");
 const menuRole = document.querySelector("#menu-role");
@@ -26,12 +31,14 @@ const VALID_ROLES = new Set(["player", "admin", "owner"]);
 let sessionRequest = null;
 let sessionRevalidationRequest = null;
 let sessionExpiryTimer = 0;
+let pendingResetToken = new URLSearchParams(window.location.search).get("reset")?.trim() || "";
 
 window.neonAuth = authState;
 
-function setAuthMessage(message = "", success = false) {
+function setAuthMessage(message = "", tone = false) {
   authMessage.textContent = message;
-  authMessage.classList.toggle("success", success);
+  authMessage.classList.toggle("success", tone === true || tone === "success");
+  authMessage.classList.toggle("error", tone === "error");
 }
 
 function setAuthBusy(form, busy) {
@@ -49,18 +56,39 @@ function hideVisiblePasswords(root = document) {
   });
 }
 
+function clearResetTokenFromUrl() {
+  pendingResetToken = "";
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("reset")) {
+    url.searchParams.delete("reset");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+}
+
 function selectAuthTab(mode) {
   const loggingIn = mode === "login";
+  const registering = mode === "register";
+  const forgetting = mode === "forgot";
+  const resetting = mode === "reset";
   loginTab.classList.toggle("active", loggingIn);
-  registerTab.classList.toggle("active", !loggingIn);
+  registerTab.classList.toggle("active", registering);
   loginTab.setAttribute("aria-selected", String(loggingIn));
-  registerTab.setAttribute("aria-selected", String(!loggingIn));
+  registerTab.setAttribute("aria-selected", String(registering));
   loginForm.classList.toggle("hidden", !loggingIn);
-  registerForm.classList.toggle("hidden", loggingIn);
+  registerForm.classList.toggle("hidden", !registering);
+  forgotForm?.classList.toggle("hidden", !forgetting);
+  resetForm?.classList.toggle("hidden", !resetting);
   hideVisiblePasswords();
   setAuthMessage();
   window.setTimeout(() => {
-    (loggingIn ? document.querySelector("#login-username") : document.querySelector("#register-username"))?.focus();
+    const focusTarget = loggingIn
+      ? "#login-username"
+      : registering
+        ? "#register-username"
+        : forgetting
+          ? "#forgot-email"
+          : "#reset-password";
+    document.querySelector(focusTarget)?.focus();
   }, 0);
 }
 
@@ -139,7 +167,7 @@ function showAuthGate(message = "") {
   completeOverlay?.classList.add("hidden");
   menu.classList.add("hidden");
   authGate.classList.remove("hidden");
-  selectAuthTab("login");
+  selectAuthTab(pendingResetToken ? "reset" : "login");
   setAuthMessage(message);
   window.dispatchEvent(new CustomEvent("neon-auth-changed", { detail: null }));
 }
@@ -167,6 +195,10 @@ async function apiRequest(url, options = {}) {
 }
 
 async function restoreSession() {
+  if (pendingResetToken) {
+    showAuthGate("ENTER YOUR NEW PASSWORD BELOW.");
+    return;
+  }
   if (sessionRequest) return sessionRequest;
   sessionRequest = (async () => {
     try {
@@ -286,8 +318,20 @@ async function loadLeaderboard() {
   }
 }
 
-loginTab.addEventListener("click", () => selectAuthTab("login"));
-registerTab.addEventListener("click", () => selectAuthTab("register"));
+loginTab.addEventListener("click", () => {
+  clearResetTokenFromUrl();
+  selectAuthTab("login");
+});
+registerTab.addEventListener("click", () => {
+  clearResetTokenFromUrl();
+  selectAuthTab("register");
+});
+forgotPasswordTrigger?.addEventListener("click", () => selectAuthTab("forgot"));
+forgotBackButton?.addEventListener("click", () => selectAuthTab("login"));
+resetCancelButton?.addEventListener("click", () => {
+  clearResetTokenFromUrl();
+  selectAuthTab("login");
+});
 
 function validRegistrationEmail(email) {
   if (email.length > 254) return false;
@@ -350,6 +394,67 @@ registerForm.addEventListener("submit", async (event) => {
     setAuthMessage(error.message);
   } finally {
     setAuthBusy(registerForm, false);
+  }
+});
+
+forgotForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const email = document.querySelector("#forgot-email").value.trim();
+  if (!validRegistrationEmail(email)) {
+    setAuthMessage("Enter a valid registered email address.");
+    return;
+  }
+  setAuthBusy(forgotForm, true);
+  setAuthMessage("SENDING RESET LINK...");
+  try {
+    const payload = await apiRequest("/api/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    });
+    forgotForm.reset();
+    setAuthMessage(
+      payload.message || "Forgot Password is still under development and does not send real emails yet.",
+      "error",
+    );
+  } catch (error) {
+    setAuthMessage(error.message);
+  } finally {
+    setAuthBusy(forgotForm, false);
+  }
+});
+
+resetForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = document.querySelector("#reset-password").value;
+  const confirmation = document.querySelector("#reset-confirm-password").value;
+  if (!pendingResetToken) {
+    setAuthMessage("Reset link is missing or expired. Please request a new one.");
+    return;
+  }
+  if (password !== confirmation) {
+    setAuthMessage("Passwords do not match.");
+    return;
+  }
+  if (!validRegistrationPassword(password)) {
+    setAuthMessage("Password must be 7–16 characters and contain at least 1 letter and 1 number.");
+    return;
+  }
+  setAuthBusy(resetForm, true);
+  setAuthMessage("UPDATING PASSWORD...");
+  try {
+    const payload = await apiRequest("/api/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token: pendingResetToken, password }),
+    });
+    resetForm.reset();
+    hideVisiblePasswords(resetForm);
+    clearResetTokenFromUrl();
+    selectAuthTab("login");
+    setAuthMessage(payload.message || "Password updated successfully. You can log in now.", true);
+  } catch (error) {
+    setAuthMessage(error.message);
+  } finally {
+    setAuthBusy(resetForm, false);
   }
 });
 

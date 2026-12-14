@@ -33,3 +33,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS sessions_user_index ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expiry_index ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS password_resets_user_index ON password_resets(user_id);
+CREATE INDEX IF NOT EXISTS password_resets_expiry_index ON password_resets(expires_at);
