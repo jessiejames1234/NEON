@@ -40,6 +40,7 @@
         <strong><span id="score">0</span>/<span id="total">50</span></strong>
         <span class="hostiles"><span id="enemy-count">0</span> HOSTILES</span>
         <span class="run-points"><small>POINTS</small><b id="run-points">0</b><i id="points-popups" aria-hidden="true"></i></span>
+        <span class="run-credits"><small>CASH</small><b id="run-credits">$0</b><i id="credits-popups" aria-hidden="true"></i></span>
       </div>
       <div class="health">
         <div class="health-copy"><span>SUIT INTEGRITY</span><strong id="health-value">100</strong></div>
@@ -53,8 +54,9 @@
         <div class="nano-shield-track"><i id="nano-shield-fill"></i></div>
       </div>
       <div class="ammo">
-        <span class="ammo-label">PULSE RIFLE</span>
-        <strong><span id="ammo">32</span><small>/ INF</small></strong>
+        <span class="ammo-label"><b id="weapon-name">PULSE RIFLE</b> <em id="weapon-rarity" class="weapon-rarity weapon-rarity-base">PRIMARY</em></span>
+        <strong><span id="ammo">32</span><small id="ammo-max">/ 32</small></strong>
+        <small id="weapon-slot-hint" class="weapon-slot-hint">SLOT 1 · ROLL AT AUX PLATFORM</small>
       </div>
       <div id="crosshair" aria-hidden="true"></div>
       <div id="ammo-warning" class="ammo-warning hidden" role="alert">MAGAZINE EMPTY <span>PRESS R TO RELOAD</span></div>
@@ -245,8 +247,10 @@
           <div><kbd>SPACE</kbd><span>Jump</span></div>
           <div><kbd>SHIFT</kbd><span>Sprint</span></div>
           <div><kbd>CLICK</kbd><span>Shoot</span></div>
-          <div><kbd>E</kbd><span>Pick up / place robot</span></div>
-          <div><kbd>1 / 2</kbd><span>Attack / Protect squad</span></div>
+          <div><kbd>E</kbd><span>Pick up / roll slot</span></div>
+          <div><kbd>F</kbd><span>Take slot weapon</span></div>
+          <div><kbd>1</kbd><span>Switch weapon</span></div>
+          <div><kbd>2 / 3</kbd><span>Attack / Protect squad</span></div>
           <div><kbd>R / M</kbd><span>Reload / Music</span></div>
           <div><kbd>V / - +</kbd><span>Volume toggle / level</span></div>
         </div>
@@ -322,6 +326,10 @@
               <span>TAMED GOD MODE</span>
               <strong id="tamed-god-state">OFF</strong>
             </button>
+            <button id="grant-cash-button" class="debug-button grant-cash-button" type="button">
+              <span>GRANT $1M CASH</span>
+              <strong>+$1M</strong>
+            </button>
             <label class="wave-picker">
               <span>WAVE LEVEL</span>
               <select id="wave-select" aria-label="Select wave level"></select>
@@ -354,8 +362,8 @@
         <strong id="squad-count">0/5</strong>
       </div>
       <div class="squad-modes" role="group" aria-label="Squad behavior">
-        <button id="squad-attack" class="active" type="button" tabindex="-1">1 · ATTACK</button>
-        <button id="squad-protect" type="button" tabindex="-1">2 · PROTECT</button>
+        <button id="squad-attack" class="active" type="button" tabindex="-1">2 · ATTACK</button>
+        <button id="squad-protect" type="button" tabindex="-1">3 · PROTECT</button>
       </div>
       <p id="squad-mode-copy">Hunt enemies across the arena, then return.</p>
       <div id="squad-list" class="squad-list"></div>

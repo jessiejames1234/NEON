@@ -42,8 +42,14 @@ const scoreEl = document.querySelector("#score");
 const totalEl = document.querySelector("#total");
 const runPointsEl = document.querySelector("#run-points");
 const pointsPopupsEl = document.querySelector("#points-popups");
+const runCreditsEl = document.querySelector("#run-credits");
+const creditsPopupsEl = document.querySelector("#credits-popups");
 const statusEl = document.querySelector("#status");
 const speedLines = document.querySelector("#speed-lines");
+const weaponNameEl = document.querySelector("#weapon-name");
+const weaponRarityEl = document.querySelector("#weapon-rarity");
+const ammoMaxEl = document.querySelector("#ammo-max");
+const weaponSlotHintEl = document.querySelector("#weapon-slot-hint");
 const ammoEl = document.querySelector("#ammo");
 const ammoWarningEl = document.querySelector("#ammo-warning");
 const crosshair = document.querySelector("#crosshair");
@@ -102,6 +108,7 @@ const godSpeedStateEl = document.querySelector("#god-speed-state");
 const oneHitButtonEl = document.querySelector("#one-hit-button");
 const oneHitStateEl = document.querySelector("#one-hit-state");
 const tamedGodButtonEl = document.querySelector("#tamed-god-button");
+const grantCashButtonEl = document.querySelector("#grant-cash-button");
 const tamedGodStateEl = document.querySelector("#tamed-god-state");
 const waveSelectEl = document.querySelector("#wave-select");
 const changeWaveButtonEl = document.querySelector("#change-wave-button");
@@ -259,6 +266,114 @@ const nanoDrops = [];
 const tamingMachines = [];
 const machineHitMeshes = [];
 let trashStation = null;
+let slotMachine = null;
+const SLOT_ROLL_COST = 1500;
+const PRIMARY_WEAPON = {
+  id: "pulse-rifle",
+  name: "Pulse Rifle",
+  rarity: "base",
+  rarityLabel: "PRIMARY",
+  color: 0x43f4d0,
+  hex: "#43f4d0",
+  damage: 25,
+  mag: MAGAZINE_CAPACITY,
+  fireRate: 125,
+  pellets: 1,
+  spread: 0,
+};
+const RARITY_WEIGHTS = [
+  { rarity: "legendary", label: "LEGENDARY", chance: 0.05, hex: "#ffd76a", color: 0xffd76a },
+  { rarity: "epic", label: "EPIC", chance: 0.15, hex: "#c47dff", color: 0xc47dff },
+  { rarity: "rare", label: "RARE", chance: 0.25, hex: "#55b8ff", color: 0x55b8ff },
+  { rarity: "common", label: "COMMON", chance: 0.55, hex: "#d2e0e2", color: 0xd2e0e2 },
+];
+// Exactly 10 slot-machine weapons: 1 Legendary (5%), 2 Epic (15%), 3 Rare (25%), 4 Common (55%)
+const SLOT_WEAPONS = [
+  { id: "solaris-railgun", name: "Solaris Railgun", rarity: "legendary", rarityLabel: "LEGENDARY", color: 0xffd76a, hex: "#ffd76a", damage: 145, mag: 8, fireRate: 360, pellets: 1, spread: 0 },
+  { id: "void-scatter", name: "Void Scatter", rarity: "epic", rarityLabel: "EPIC", color: 0xc47dff, hex: "#c47dff", damage: 22, mag: 10, fireRate: 390, pellets: 5, spread: 0.045 },
+  { id: "hyperion-smg", name: "Hyperion SMG", rarity: "epic", rarityLabel: "EPIC", color: 0xc47dff, hex: "#c47dff", damage: 24, mag: 60, fireRate: 68, pellets: 1, spread: 0.012 },
+  { id: "cryo-carbine", name: "Cryo Carbine", rarity: "rare", rarityLabel: "RARE", color: 0x55b8ff, hex: "#55b8ff", damage: 38, mag: 28, fireRate: 120, pellets: 1, spread: 0.004 },
+  { id: "volt-burst", name: "Volt Burst", rarity: "rare", rarityLabel: "RARE", color: 0x55b8ff, hex: "#55b8ff", damage: 32, mag: 30, fireRate: 100, pellets: 2, spread: 0.014 },
+  { id: "striker-dmr", name: "Striker DMR", rarity: "rare", rarityLabel: "RARE", color: 0x55b8ff, hex: "#55b8ff", damage: 68, mag: 14, fireRate: 240, pellets: 1, spread: 0.001 },
+  { id: "scout-pistol", name: "Scout Pistol", rarity: "common", rarityLabel: "COMMON", color: 0xd2e0e2, hex: "#d2e0e2", damage: 22, mag: 18, fireRate: 155, pellets: 1, spread: 0.006 },
+  { id: "vector-repeater", name: "Vector Repeater", rarity: "common", rarityLabel: "COMMON", color: 0xd2e0e2, hex: "#d2e0e2", damage: 26, mag: 34, fireRate: 118, pellets: 1, spread: 0.008 },
+  { id: "scrap-shotgun", name: "Scrap Shotgun", rarity: "common", rarityLabel: "COMMON", color: 0xd2e0e2, hex: "#d2e0e2", damage: 14, mag: 8, fireRate: 440, pellets: 4, spread: 0.055 },
+  { id: "trench-rifle", name: "Trench Rifle", rarity: "common", rarityLabel: "COMMON", color: 0xd2e0e2, hex: "#d2e0e2", damage: 34, mag: 24, fireRate: 165, pellets: 1, spread: 0.005 },
+];
+let activeWeaponSlot = 0;
+let secondaryWeapon = null;
+let primaryAmmo = MAGAZINE_CAPACITY;
+let secondaryAmmo = 0;
+
+function activeWeapon() {
+  return activeWeaponSlot === 1 && secondaryWeapon ? secondaryWeapon : PRIMARY_WEAPON;
+}
+
+function activeMagCapacity() {
+  return activeWeapon().mag;
+}
+
+function syncWeaponHud() {
+  const weapon = activeWeapon();
+  if (weaponNameEl) weaponNameEl.textContent = weapon.name.toUpperCase();
+  if (weaponRarityEl) {
+    weaponRarityEl.textContent = weapon.rarityLabel;
+    weaponRarityEl.className = `weapon-rarity weapon-rarity-${weapon.rarity}`;
+  }
+  if (ammoEl) ammoEl.textContent = String(ammo);
+  if (ammoMaxEl) ammoMaxEl.textContent = `/ ${weapon.mag}`;
+  if (weaponSlotHintEl) {
+    if (secondaryWeapon) {
+      const otherName = activeWeaponSlot === 0 ? secondaryWeapon.name : PRIMARY_WEAPON.name;
+      weaponSlotHintEl.textContent = `SLOT ${activeWeaponSlot + 1} · [1] ${otherName.toUpperCase()}`;
+    } else {
+      weaponSlotHintEl.textContent = "SLOT 1 · ROLL AT AUX PLATFORM";
+    }
+  }
+  if (typeof syncWeaponModels === "function") syncWeaponModels();
+  gunDisplayState = "";
+}
+
+function switchWeapon() {
+  if (!gameplayActive() || missionComplete || gameOver) return;
+  if (!secondaryWeapon) {
+    statusEl.textContent = "No secondary weapon yet — roll the Slot Machine on the Auxiliary Platform ($1,500)";
+    return;
+  }
+  if (activeWeaponSlot === 0) {
+    primaryAmmo = ammo;
+    activeWeaponSlot = 1;
+    ammo = secondaryAmmo;
+  } else {
+    secondaryAmmo = ammo;
+    activeWeaponSlot = 0;
+    ammo = primaryAmmo;
+  }
+  reloading = false;
+  reloadHand.visible = false;
+  gunMagazine.visible = true;
+  chargingHandle.position.set(.13, .12, .04);
+  const weapon = activeWeapon();
+  initAudio();
+  tone(activeWeaponSlot === 1 ? 520 : 380, .06, .045, "triangle");
+  syncWeaponHud();
+  statusEl.textContent = `Equipped ${weapon.name} (${weapon.rarityLabel})`;
+}
+
+function rollSlotWeapon() {
+  const roll = Math.random();
+  let cumulative = 0;
+  let chosenRarity = "common";
+  for (const tier of RARITY_WEIGHTS) {
+    cumulative += tier.chance;
+    if (roll <= cumulative) {
+      chosenRarity = tier.rarity;
+      break;
+    }
+  }
+  const candidates = SLOT_WEAPONS.filter((weapon) => weapon.rarity === chosenRarity);
+  return candidates[Math.floor(Math.random() * candidates.length)] || SLOT_WEAPONS[SLOT_WEAPONS.length - 1];
+}
 let carriedEnemy = null;
 let carryTutorialSeen = false;
 let carryTutorialActive = false;
@@ -314,6 +429,7 @@ let oneHitMode = false;
 let tamedGodMode = false;
 let currentWave = 0;
 let runPoints = 0;
+let runCredits = 0;
 let runKills = 0;
 let scoreSaveDirty=false;
 let lastSubmittedScoreSnapshot="";
@@ -822,6 +938,373 @@ for(let slot=0;slot<5;slot+=1){
   trashStation={group,ring,ringMaterial,light,carryLabel,interactionHighlight,crusherDrums,crusherJaws,warningLights,screenMaterial,core,activeUntil:0,demolition:null};
   obstacles.push({minX:10.65,maxX:15.35,minZ:-41.05,maxZ:-36.85,height:4});
 }
+
+// Weapon Slot Machine on the west side of the Auxiliary Platform.
+{
+  const group = new THREE.Group();
+  group.position.set(-13.6, 0, -39);
+  group.rotation.y = Math.PI / 2;
+  scene.add(group);
+  const cabinetMat = new THREE.MeshStandardMaterial({ color: 0x16222c, roughness: .35, metalness: .82 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xffd76a, emissive: 0x6b4e00, emissiveIntensity: .45, roughness: .28, metalness: .92 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x070c12, roughness: .5, metalness: .7 });
+  const base = new THREE.Mesh(new RoundedBoxGeometry(3.4, .36, 2.2, 2, .08), cabinetMat);
+  base.position.y = .18;
+  group.add(base);
+  shootableSurfaces.push(base);
+  const body = new THREE.Mesh(new RoundedBoxGeometry(2.85, 3.05, 1.65, 3, .12), cabinetMat);
+  body.position.set(0, 1.82, -.15);
+  group.add(body);
+  shootableSurfaces.push(body);
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(new RoundedBoxGeometry(.16, 3.18, .22, 2, .04), trimMat);
+    pillar.position.set(side * 1.46, 1.86, .66);
+    group.add(pillar);
+  }
+  const marquee = new THREE.Mesh(new RoundedBoxGeometry(3.15, .52, .34, 2, .06), trimMat);
+  marquee.position.set(0, 3.55, .58);
+  group.add(marquee);
+  // Compact spinning reels moved to the top bar under the marquee.
+  const reelBack = new THREE.Mesh(new THREE.BoxGeometry(1.52, .42, .16), darkMat);
+  reelBack.position.set(0, 3.06, .68);
+  group.add(reelBack);
+  const reels = [];
+  const reelColors = [0x43f4d0, 0x55b8ff, 0xc47dff, 0xffd76a];
+  for (let i = 0; i < 3; i += 1) {
+    const reelMat = new THREE.MeshStandardMaterial({
+      color: reelColors[i],
+      emissive: reelColors[i],
+      emissiveIntensity: .6,
+      roughness: .25,
+      metalness: .4,
+    });
+    const reel = new THREE.Mesh(new THREE.CylinderGeometry(.15, .15, .36, 12), reelMat);
+    reel.rotation.z = Math.PI / 2;
+    reel.position.set((i - 1) * .46, 3.06, .74);
+    group.add(reel);
+    reels.push({ mesh: reel, material: reelMat });
+  }
+
+  // Central illuminated glass display chamber for rolled weapons.
+  const chamberBack = new THREE.Mesh(
+    new THREE.BoxGeometry(2.44, 1.06, .08),
+    new THREE.MeshBasicMaterial({ color: 0x050d14 })
+  );
+  chamberBack.position.set(0, 2.24, .68);
+  group.add(chamberBack);
+  const chamberShelf = new THREE.Mesh(new RoundedBoxGeometry(2.5, .08, .58, 2, .02), trimMat);
+  chamberShelf.position.set(0, 1.72, .94);
+  group.add(chamberShelf);
+  const chamberRoof = new THREE.Mesh(new RoundedBoxGeometry(2.5, .08, .58, 2, .02), trimMat);
+  chamberRoof.position.set(0, 2.76, .94);
+  group.add(chamberRoof);
+  for (const side of [-1, 1]) {
+    const glassSide = new THREE.Mesh(
+      new THREE.PlaneGeometry(.52, 1.0),
+      new THREE.MeshBasicMaterial({ color: 0x8be8ff, transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false })
+    );
+    glassSide.rotation.y = Math.PI / 2;
+    glassSide.position.set(side * 1.22, 2.24, .94);
+    group.add(glassSide);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(.06, 1.08, .06), trimMat);
+    rail.position.set(side * 1.22, 2.24, 1.2);
+    group.add(rail);
+  }
+  const glassFrontMat = new THREE.MeshBasicMaterial({
+    color: 0x8be8ff,
+    transparent: true,
+    opacity: .14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const glassFront = new THREE.Mesh(new THREE.PlaneGeometry(2.44, 1.0), glassFrontMat);
+  glassFront.position.set(0, 2.24, 1.2);
+  group.add(glassFront);
+  const glassGlint = new THREE.Mesh(
+    new THREE.PlaneGeometry(.24, 1.1),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .06, depthWrite: false })
+  );
+  glassGlint.position.set(-.62, 2.24, 1.21);
+  glassGlint.rotation.z = -.28;
+  group.add(glassGlint);
+  const leverArm = new THREE.Mesh(new THREE.CylinderGeometry(.045, .055, 1.15, 8), trimMat);
+  leverArm.position.set(1.62, 1.95, .25);
+  leverArm.rotation.z = -.22;
+  group.add(leverArm);
+  const leverKnob = new THREE.Mesh(new THREE.SphereGeometry(.16, 12, 10), new THREE.MeshBasicMaterial({ color: 0xff4057 }));
+  leverKnob.position.set(1.76, 2.48, .25);
+  group.add(leverKnob);
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: .85 });
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 10), beaconMat);
+  beacon.position.set(0, 4.02, .55);
+  group.add(beacon);
+
+  const screenCanvas = document.createElement("canvas");
+  screenCanvas.width = 512;
+  screenCanvas.height = 192;
+  const screenTexture = new THREE.CanvasTexture(screenCanvas);
+  screenTexture.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.48, .92),
+    new THREE.MeshBasicMaterial({ map: screenTexture, transparent: true })
+  );
+  screen.position.set(0, 1.12, .72);
+  group.add(screen);
+
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: .28 });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.75, 2.05, 32), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(0, .06, 1.05);
+  group.add(ring);
+
+  const label = createWorldPanel("WEAPON SLOT MACHINE", 0xffd76a);
+  label.position.set(0, 4.75, .2);
+  label.scale.set(3.45, .58, 1);
+  label.visible = !isMobileDevice;
+  group.add(label);
+
+  const promptLabel = createCarryActionLabel(
+    isMobileDevice ? "TAP USE - ROLL ($1,500)" : "PRESS E - ROLL ($1,500)",
+    "10 WEAPONS · 5% LEGENDARY",
+    0xffd76a
+  );
+  promptLabel.position.set(0, 5.45, .2);
+  promptLabel.visible = false;
+  group.add(promptLabel);
+
+  const displayPivot = new THREE.Group();
+  displayPivot.position.set(0, 2.24, .94);
+  displayPivot.visible = false;
+  group.add(displayPivot);
+  const displayHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffd76a,
+    transparent: true,
+    opacity: .26,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const displayHalo = new THREE.Mesh(new THREE.TorusGeometry(.42, .018, 8, 24), displayHaloMat);
+  displayHalo.rotation.y = Math.PI / 2;
+  displayPivot.add(displayHalo);
+
+  slotMachine = {
+    group,
+    reels,
+    leverArm,
+    leverKnob,
+    beacon,
+    beaconMat,
+    ring,
+    ringMat,
+    promptLabel,
+    screenCanvas,
+    screenTexture,
+    glassFrontMat,
+    displayPivot,
+    displayHalo,
+    displayHaloMat,
+    displayModel: null,
+    pendingWeapon: null,
+    rolling: false,
+    rollStartedAt: 0,
+    rollDuration: 6.0,
+    nextTickAt: 0,
+    targetWeapon: null,
+    lastWonWeapon: null,
+    lastScreenKey: "",
+  };
+  obstacles.push({ minX: -15.3, maxX: -11.9, minZ: -41.0, maxZ: -37.0, height: 3.8 });
+  updateSlotMachineScreen("READY", "$1,500 PER ROLL", "5% LEGENDARY · 15% EPIC", "#ffd76a");
+}
+
+function updateSlotMachineScreen(title, line1, line2, colorHex = "#ffd76a") {
+  if (!slotMachine) return;
+  const key = `${title}|${line1}|${line2}|${colorHex}`;
+  if (key === slotMachine.lastScreenKey) return;
+  slotMachine.lastScreenKey = key;
+  const ctx = slotMachine.screenCanvas.getContext("2d");
+  ctx.fillStyle = "rgba(6, 14, 22, 0.96)";
+  ctx.fillRect(0, 0, 512, 192);
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(4, 4, 504, 184);
+  ctx.fillStyle = colorHex;
+  ctx.textAlign = "center";
+  ctx.font = "900 38px monospace";
+  ctx.fillText(title, 256, 62);
+  ctx.fillStyle = "#eef8f7";
+  ctx.font = "700 28px monospace";
+  ctx.fillText(line1, 256, 118);
+  ctx.fillStyle = "rgba(210, 232, 234, 0.78)";
+  ctx.font = "700 20px monospace";
+  ctx.fillText(line2, 256, 158);
+  slotMachine.screenTexture.needsUpdate = true;
+}
+
+function clearSlotMachineDisplay() {
+  if (!slotMachine) return;
+  if (slotMachine.displayModel) {
+    slotMachine.displayPivot.remove(slotMachine.displayModel);
+    slotMachine.displayModel = null;
+  }
+  slotMachine.displayPivot.visible = false;
+  slotMachine.pendingWeapon = null;
+  slotMachine.glassFrontMat.color.setHex(0x8be8ff);
+}
+
+function showSlotMachineDisplayWeapon(weapon, isPending = true) {
+  if (!slotMachine || !weapon) return;
+  if (slotMachine.displayModel) {
+    slotMachine.displayPivot.remove(slotMachine.displayModel);
+    slotMachine.displayModel = null;
+  }
+  const built = buildSecondaryWeaponModel(weapon.id);
+  built.group.scale.setScalar(.86);
+  built.group.rotation.set(0, Math.PI / 2, 0);
+  built.group.position.set(0, -.02, 0);
+  if (built.group.userData?.muzzleFlash) built.group.userData.muzzleFlash.visible = false;
+  slotMachine.displayModel = built.group;
+  slotMachine.displayPivot.rotation.set(0, 0, 0);
+  slotMachine.displayPivot.position.y = 2.24;
+  slotMachine.displayPivot.add(built.group);
+  slotMachine.displayHaloMat.color.setHex(weapon.color);
+  slotMachine.glassFrontMat.color.setHex(weapon.color);
+  slotMachine.displayPivot.visible = true;
+  slotMachine.pendingWeapon = isPending ? weapon : null;
+}
+
+function takeSlotMachineWeapon() {
+  if (!gameplayActive() || !slotMachine || !slotMachine.pendingWeapon) return false;
+  if (playerDistanceTo(slotMachine.group.position) >= 4.4) return false;
+  const won = slotMachine.pendingWeapon;
+  clearSlotMachineDisplay();
+
+  // Save current primary ammo if switching straight from Slot 1.
+  if (activeWeaponSlot === 0) primaryAmmo = ammo;
+  secondaryWeapon = won;
+  secondaryAmmo = won.mag;
+  activeWeaponSlot = 1;
+  ammo = won.mag;
+  reloading = false;
+  reloadHand.visible = false;
+  gunMagazine.visible = true;
+  chargingHandle.position.set(.13, .12, .04);
+  syncWeaponHud();
+
+  initAudio();
+  tone(520, .08, .08, "triangle");
+  tone(780, .14, .09, "triangle", sfxBus, .08);
+  updateSlotMachineScreen("READY", "$1,500 PER ROLL", "5% LEGENDARY · 15% EPIC", "#ffd76a");
+  slotMachine.beaconMat.color.setHex(0xffd76a);
+  slotMachine.reels.forEach((reel, idx) => {
+    const idleColors = [0x43f4d0, 0x55b8ff, 0xc47dff];
+    reel.material.color.setHex(idleColors[idx]);
+    reel.material.emissive.setHex(idleColors[idx]);
+  });
+  statusEl.textContent = `Equipped ${won.rarityLabel} ${won.name} to Slot 2! Press 1 to swap with Pulse Rifle.`;
+  return true;
+}
+
+function startSlotMachineRoll() {
+  if (!slotMachine) return false;
+  if (slotMachine.rolling) {
+    statusEl.textContent = "Slot Machine is spinning...";
+    return true;
+  }
+  if (runCredits < SLOT_ROLL_COST) {
+    initAudio();
+    tone(180, .08, .08, "square");
+    statusEl.textContent = `Need $${SLOT_ROLL_COST.toLocaleString()} cash to roll (have $${runCredits.toLocaleString()})`;
+    updateSlotMachineScreen("LOW CASH", `NEED $${SLOT_ROLL_COST.toLocaleString()}`, `HAVE $${runCredits.toLocaleString()}`, "#ff5d73");
+    return true;
+  }
+  clearSlotMachineDisplay();
+  runCredits -= SLOT_ROLL_COST;
+  if (runCreditsEl) runCreditsEl.textContent = `$${runCredits.toLocaleString()}`;
+  slotMachine.rolling = true;
+  slotMachine.rollStartedAt = clock.elapsedTime;
+  slotMachine.nextTickAt = clock.elapsedTime;
+  slotMachine.targetWeapon = rollSlotWeapon();
+  initAudio();
+  tone(320, .09, .08, "triangle");
+  tone(480, .1, .06, "triangle", sfxBus, .08);
+  statusEl.textContent = "Spinning Slot Machine... (-$1,500)";
+  return true;
+}
+
+function updateSlotMachine(delta, elapsed) {
+  if (!slotMachine) return;
+  const near = playerDistanceTo(slotMachine.group.position) < 4.4 && !carriedEnemy;
+  slotMachine.promptLabel.visible = near && !isMobileDevice;
+  if (near) {
+    slotMachine.promptLabel.material.opacity = .82 + Math.sin(elapsed * 6) * .16;
+    slotMachine.promptLabel.position.y = 5.45 + Math.sin(elapsed * 4) * .08;
+    slotMachine.ringMat.opacity = .78 + Math.sin(elapsed * 7) * .18;
+    slotMachine.ring.scale.setScalar(1 + Math.sin(elapsed * 6) * .06);
+  } else {
+    slotMachine.ringMat.opacity = .26;
+    slotMachine.ring.scale.setScalar(1);
+  }
+
+  if (slotMachine.displayPivot.visible) {
+    slotMachine.displayPivot.position.y = 2.24;
+    slotMachine.displayPivot.rotation.y = 0;
+    slotMachine.displayHaloMat.opacity = .24 + Math.sin(elapsed * 3) * .06;
+  }
+
+  if (slotMachine.rolling) {
+    const progress = Math.min(1, Math.max(0, (elapsed - slotMachine.rollStartedAt) / slotMachine.rollDuration));
+    const easeRemain = Math.pow(1 - progress, 2.2);
+    slotMachine.leverArm.rotation.z = -.22 - Math.sin(Math.min(1, progress * 6) * Math.PI) * .65;
+    slotMachine.reels.forEach((reel, idx) => {
+      reel.mesh.rotation.x += delta * (1.2 + (22 + idx * 5) * easeRemain);
+    });
+    if (elapsed >= slotMachine.nextTickAt && progress < .985) {
+      const preview = SLOT_WEAPONS[Math.floor(Math.random() * SLOT_WEAPONS.length)];
+      slotMachine.reels.forEach((reel) => {
+        reel.material.color.setHex(preview.color);
+        reel.material.emissive.setHex(preview.color);
+      });
+      slotMachine.beaconMat.color.setHex(preview.color);
+      showSlotMachineDisplayWeapon(preview, false);
+      updateSlotMachineScreen("ROLLING...", preview.name.toUpperCase(), preview.rarityLabel, preview.hex);
+      tone(260 + easeRemain * 180 + Math.random() * 80, .035, .045, "square");
+      slotMachine.nextTickAt = elapsed + .065 + Math.pow(progress, 2.6) * .62;
+    }
+    if (progress >= 1) {
+      const won = slotMachine.targetWeapon || SLOT_WEAPONS[0];
+      slotMachine.rolling = false;
+      slotMachine.lastWonWeapon = won;
+      slotMachine.leverArm.rotation.z = -.22;
+      slotMachine.reels.forEach((reel) => {
+        reel.material.color.setHex(won.color);
+        reel.material.emissive.setHex(won.color);
+      });
+      slotMachine.beaconMat.color.setHex(won.color);
+      showSlotMachineDisplayWeapon(won, true);
+      updateSlotMachineScreen(won.rarityLabel, won.name.toUpperCase(), "PRESS F TO TAKE  ·  E RE-ROLL", won.hex);
+
+      if (won.rarity === "legendary") {
+        tone(523, .18, .12, "triangle");
+        tone(659, .18, .12, "triangle", sfxBus, .12);
+        tone(784, .26, .14, "triangle", sfxBus, .24);
+        tone(1046, .35, .16, "sine", sfxBus, .36);
+      } else if (won.rarity === "epic") {
+        tone(440, .14, .1, "triangle");
+        tone(660, .22, .12, "triangle", sfxBus, .12);
+      } else {
+        tone(420, .12, .08, "sine");
+        tone(560, .16, .08, "sine", sfxBus, .1);
+      }
+      statusEl.textContent = `ROLLED ${won.rarityLabel}: ${won.name}! Press F to take it (or E to re-roll $1,500).`;
+    }
+  } else {
+    slotMachine.reels.forEach((reel, idx) => {
+      reel.mesh.rotation.x += delta * (.6 + idx * .25);
+    });
+    slotMachine.beaconMat.opacity = .55 + Math.sin(elapsed * 4) * .3;
+  }
+}
 const bridgeSignCanvas=document.createElement("canvas");bridgeSignCanvas.width=512;bridgeSignCanvas.height=96;
 const bridgeSignContext=bridgeSignCanvas.getContext("2d");bridgeSignContext.fillStyle="rgba(3,12,18,.92)";bridgeSignContext.fillRect(0,0,512,96);
 bridgeSignContext.strokeStyle="#43f4d0";bridgeSignContext.lineWidth=5;bridgeSignContext.strokeRect(3,3,506,90);
@@ -1252,6 +1735,373 @@ const gun = new THREE.Group();
 gun.position.set(.48, -.4, -.78);
 camera.add(gun);
 
+// Distinct first-person 3D models for all 10 Slot Machine weapons.
+const secondaryGunPivot = new THREE.Group();
+secondaryGunPivot.position.copy(gun.position);
+secondaryGunPivot.visible = false;
+camera.add(secondaryGunPivot);
+const secondaryGunModels = new Map();
+const secondaryMuzzleOffsets = new Map();
+
+function buildSecondaryWeaponModel(id) {
+  const group = new THREE.Group();
+  const polymer = material(0x10151a, .72, .18);
+  const rubber = material(0x0b0e11, .86, .08);
+  const gunmetal = material(0x252d36, .34, .88);
+  const darkAlloy = material(0x141a21, .46, .76);
+  const chrome = material(0x6e7d8a, .2, .96);
+  const brass = material(0xa88438, .28, .92);
+  const glove = material(0x18222a, .65, .35);
+  const opticGlass = new THREE.MeshStandardMaterial({
+    color: 0x0e2a36,
+    roughness: .08,
+    metalness: .95,
+    transparent: true,
+    opacity: .42,
+  });
+
+  const addPart = (geom, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.set(x, y, z);
+    if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
+    group.add(mesh);
+    return mesh;
+  };
+  const glow = (hex, opacity = .9) => new THREE.MeshBasicMaterial({
+    color: hex,
+    transparent: opacity < 1,
+    opacity,
+  });
+  const addRail = (y, zStart, zEnd, width = .068, mat = darkAlloy) => {
+    const len = Math.abs(zEnd - zStart);
+    const zMid = (zStart + zEnd) * .5;
+    addPart(new THREE.BoxGeometry(width, .016, len), mat, 0, y, zMid);
+    const steps = Math.max(3, Math.floor(len / .055));
+    for (let i = 0; i < steps; i += 1) {
+      const z = zStart - (i + .5) * (len / steps);
+      addPart(new THREE.BoxGeometry(width * 1.06, .014, .024), gunmetal, 0, y + .012, z);
+    }
+  };
+  const addBolts = (xOffset, y, zValues, mat = chrome) => {
+    for (const side of [-1, 1]) {
+      for (const z of zValues) {
+        addPart(new THREE.CylinderGeometry(.009, .009, .012, 8), mat, side * xOffset, y, z, 0, 0, Math.PI / 2);
+      }
+    }
+  };
+  const addGripAndGuard = (gripZ, stockLen = .32, hasStock = true) => {
+    // Angled ergonomic pistol grip
+    addPart(new RoundedBoxGeometry(.056, .19, .085, 2, .014), polymer, 0, -.16, gripZ, -.28, 0, 0);
+    addPart(new RoundedBoxGeometry(.06, .032, .092, 2, .008), rubber, 0, -.245, gripZ + .026, -.28, 0, 0);
+    // Trigger guard + trigger
+    addPart(new THREE.BoxGeometry(.024, .012, .12), darkAlloy, 0, -.13, gripZ - .095);
+    addPart(new THREE.BoxGeometry(.024, .062, .012), darkAlloy, 0, -.098, gripZ - .15);
+    addPart(new THREE.BoxGeometry(.012, .042, .012), chrome, 0, -.095, gripZ - .08, .22, 0, 0);
+    if (hasStock) {
+      addPart(new RoundedBoxGeometry(.068, .105, stockLen, 2, .016), darkAlloy, 0, -.01, gripZ + stockLen * .5 + .04);
+      addPart(new RoundedBoxGeometry(.074, .032, stockLen * .62, 2, .008), polymer, 0, .052, gripZ + stockLen * .46 + .04);
+      addPart(new RoundedBoxGeometry(.076, .145, .038, 2, .012), rubber, 0, -.015, gripZ + stockLen + .05);
+    }
+  };
+  const addHoloOptic = (y, z, dotHex) => {
+    addPart(new RoundedBoxGeometry(.088, .026, .13, 2, .006), darkAlloy, 0, y, z);
+    for (const side of [-1, 1]) {
+      addPart(new THREE.BoxGeometry(.012, .078, .096), gunmetal, side * .04, y + .046, z - .004);
+    }
+    addPart(new RoundedBoxGeometry(.092, .014, .098, 2, .004), gunmetal, 0, y + .088, z - .004);
+    addPart(new THREE.PlaneGeometry(.068, .062), opticGlass, 0, y + .048, z - .006);
+    addPart(new THREE.RingGeometry(.009, .013, 14), glow(dotHex, .95), 0, y + .048, z - .004);
+    addPart(new THREE.SphereGeometry(.0045, 6, 6), glow(dotHex, 1), 0, y + .048, z - .003);
+  };
+  const addVents = (xOffset, y, zStart, count, spacing, glowMat) => {
+    for (let i = 0; i < count; i += 1) {
+      const z = zStart - i * spacing;
+      for (const side of [-1, 1]) {
+        addPart(new THREE.BoxGeometry(.008, .026, spacing * .45), rubber, side * xOffset, y, z);
+        if (glowMat) addPart(new THREE.BoxGeometry(.005, .01, spacing * .36), glowMat, side * (xOffset - .002), y, z);
+      }
+    }
+  };
+
+  // Tactical gloved right hand gripping the lower frame.
+  addPart(new RoundedBoxGeometry(.13, .11, .2, 2, .025), glove, .01, -.19, .24, -.26, 0, 0);
+
+  let muzzleZ = -1.05;
+  let muzzleY = .04;
+
+  if (id === "solaris-railgun") {
+    const gold = glow(0xffd76a, .95);
+    const goldMetal = new THREE.MeshStandardMaterial({ color: 0xb88f2d, emissive: 0x3b2a00, emissiveIntensity: .35, roughness: .24, metalness: .95 });
+    // Heavy industrial electromagnetic receiver
+    addPart(new RoundedBoxGeometry(.17, .17, .58, 3, .022), darkAlloy, 0, .01, .02);
+    addPart(new RoundedBoxGeometry(.19, .085, .44, 2, .016), gunmetal, 0, .055, -.02);
+    addPart(new RoundedBoxGeometry(.135, .11, .24, 2, .018), goldMetal, 0, -.035, .36);
+    addPart(new RoundedBoxGeometry(.14, .035, .52, 2, .008), polymer, 0, -.075, -.02);
+    addRail(.104, .22, -.24, .072);
+    addBolts(.096, .055, [.16, .04, -.08, -.2]);
+    // Dual CNC-machined accelerator rails with slim inner plasma track
+    for (const side of [-1, 1]) {
+      addPart(new RoundedBoxGeometry(.044, .115, 1.06, 2, .012), gunmetal, side * .068, .03, -.7);
+      addPart(new RoundedBoxGeometry(.024, .07, .98, 2, .006), chrome, side * .088, .03, -.7);
+      addPart(new THREE.BoxGeometry(.009, .028, .92), gold, side * .044, .03, -.68);
+      addPart(new THREE.BoxGeometry(.016, .022, .88), goldMetal, side * .068, .092, -.68);
+    }
+    addPart(new THREE.BoxGeometry(.018, .014, 1.02), gold, 0, .03, -.7);
+    // 5 clamped induction coil collars
+    for (let c = 0; c < 5; c += 1) {
+      const cz = -.34 - c * .175;
+      addPart(new THREE.TorusGeometry(.108, .01, 6, 16), goldMetal, 0, .03, cz);
+      addPart(new THREE.TorusGeometry(.096, .005, 6, 16), gold, 0, .03, cz);
+    }
+    // Split rail muzzle brake
+    addPart(new RoundedBoxGeometry(.19, .15, .09, 2, .014), darkAlloy, 0, .03, -1.24);
+    addPart(new THREE.BoxGeometry(.08, .05, .095), rubber, 0, .03, -1.245);
+    addHoloOptic(.115, -.02, 0xffd76a);
+    addGripAndGuard(.24, .34, true);
+    muzzleZ = -1.32; muzzleY = .03;
+  } else if (id === "void-scatter") {
+    const purple = glow(0xc47dff, .92);
+    // Heavy rotary-breach triple-barrel shotgun
+    addPart(new RoundedBoxGeometry(.22, .18, .54, 3, .024), darkAlloy, 0, .0, .04);
+    addPart(new RoundedBoxGeometry(.24, .09, .4, 2, .016), gunmetal, 0, .045, -.06);
+    addRail(.1, .2, -.28, .078);
+    addBolts(.121, .045, [.14, .0, -.14, -.24]);
+    // Fluted armored shroud + 3 steel barrels with recessed choke rings
+    addPart(new RoundedBoxGeometry(.22, .16, .34, 2, .018), darkAlloy, 0, .025, -.38);
+    addVents(.112, .025, -.28, 4, .062, purple);
+    for (const [bx, by] of [[-.052, .058], [.052, .058], [0, -.016]]) {
+      addPart(new THREE.CylinderGeometry(.036, .04, .56, 12), chrome, bx, by, -.58, Math.PI / 2);
+      addPart(new THREE.CylinderGeometry(.044, .04, .075, 12), darkAlloy, bx, by, -.84, Math.PI / 2);
+      addPart(new THREE.TorusGeometry(.038, .005, 6, 14), purple, bx, by, -.88);
+    }
+    // Under-slung drum capacitor magazine
+    addPart(new THREE.CylinderGeometry(.108, .108, .14, 16), darkAlloy, 0, -.14, -.12, 0, 0, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.092, .092, .148, 16), gunmetal, 0, -.14, -.12, 0, 0, Math.PI / 2);
+    addPart(new THREE.TorusGeometry(.092, .008, 6, 16), purple, .074, -.14, -.12, 0, Math.PI / 2);
+    addPart(new THREE.TorusGeometry(.092, .008, 6, 16), purple, -.074, -.14, -.12, 0, Math.PI / 2);
+    addHoloOptic(.11, -.04, 0xc47dff);
+    addGripAndGuard(.24, .32, true);
+    muzzleZ = -.94; muzzleY = .03;
+  } else if (id === "hyperion-smg") {
+    const purple = glow(0xc47dff, .92);
+    // Compact bullpup tactical SMG
+    addPart(new RoundedBoxGeometry(.13, .165, .5, 3, .02), polymer, 0, .01, .03);
+    addPart(new RoundedBoxGeometry(.14, .075, .44, 2, .014), gunmetal, 0, .055, -.01);
+    addRail(.102, .18, -.22, .064);
+    addBolts(.071, .055, [.14, .01, -.12]);
+    // Fluted stubby barrel + compensator shroud
+    addPart(new THREE.CylinderGeometry(.024, .028, .3, 12), chrome, 0, .042, -.37, Math.PI / 2);
+    addPart(new RoundedBoxGeometry(.092, .09, .24, 2, .014), darkAlloy, 0, .042, -.32);
+    addVents(.048, .042, -.24, 3, .052, purple);
+    addPart(new RoundedBoxGeometry(.058, .068, .085, 2, .01), darkAlloy, 0, .042, -.51);
+    addPart(new THREE.BoxGeometry(.008, .024, .04), purple, 0, .078, -.51);
+    // Angled twin-feed side magazines
+    for (const side of [-1, 1]) {
+      addPart(new RoundedBoxGeometry(.038, .22, .092, 2, .01), darkAlloy, side * .085, -.09, -.08, .24);
+      addPart(new THREE.BoxGeometry(.008, .15, .014), purple, side * .106, -.08, -.085, .24);
+    }
+    // Tactical under-barrel angled foregrip
+    addPart(new RoundedBoxGeometry(.044, .11, .055, 2, .01), rubber, 0, -.09, -.26, .25);
+    addHoloOptic(.112, -.02, 0xc47dff);
+    addGripAndGuard(.2, .22, true);
+    muzzleZ = -.58; muzzleY = .042;
+  } else if (id === "cryo-carbine") {
+    const blue = glow(0x55b8ff, .95);
+    // Precision cryo-cooled tactical carbine
+    addPart(new RoundedBoxGeometry(.135, .155, .58, 3, .02), gunmetal, 0, .0, .02);
+    addPart(new RoundedBoxGeometry(.125, .07, .52, 2, .014), darkAlloy, 0, .058, -.01);
+    addRail(.102, .22, -.28, .064);
+    addBolts(.069, .055, [.16, .02, -.12, -.24]);
+    // Shrouded barrel with radial cryo heatsink collars
+    addPart(new THREE.CylinderGeometry(.024, .028, .58, 12), chrome, 0, .035, -.54, Math.PI / 2);
+    addPart(new RoundedBoxGeometry(.105, .105, .36, 2, .014), darkAlloy, 0, .035, -.42);
+    addVents(.055, .035, -.28, 4, .068, blue);
+    for (let f = 0; f < 4; f += 1) {
+      addPart(new THREE.CylinderGeometry(.044, .044, .016, 12), chrome, 0, .035, -.61 - f * .045, Math.PI / 2);
+      addPart(new THREE.TorusGeometry(.038, .004, 6, 12), blue, 0, .035, -.61 - f * .045);
+    }
+    // Side-mounted pressurized liquid-nitrogen canister with steel clamps
+    addPart(new THREE.CylinderGeometry(.042, .042, .34, 14), opticGlass, -.098, -.015, -.1, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.028, .028, .3, 12), blue, -.098, -.015, -.1, Math.PI / 2);
+    for (const cz of [.05, -.1, -.25]) {
+      addPart(new THREE.CylinderGeometry(.048, .048, .032, 14), darkAlloy, -.098, -.015, cz, Math.PI / 2);
+    }
+    // Curved polymer mag
+    addPart(new RoundedBoxGeometry(.054, .2, .095, 2, .012), polymer, 0, -.15, -.13, .2);
+    addHoloOptic(.112, -.03, 0x55b8ff);
+    addGripAndGuard(.22, .32, true);
+    muzzleZ = -.88; muzzleY = .035;
+  } else if (id === "volt-burst") {
+    const blue = glow(0x55b8ff, .95);
+    // Twin over/under electromagnetic burst rifle
+    addPart(new RoundedBoxGeometry(.14, .17, .54, 3, .02), darkAlloy, 0, .0, .03);
+    addPart(new RoundedBoxGeometry(.152, .078, .44, 2, .014), gunmetal, 0, .052, -.02);
+    addBolts(.078, .052, [.14, .0, -.14]);
+    // Over/under twin rifled barrels + thin arc conductor spine
+    addPart(new THREE.CylinderGeometry(.024, .026, .62, 12), chrome, 0, .068, -.54, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.024, .026, .62, 12), chrome, 0, -.008, -.54, Math.PI / 2);
+    addPart(new THREE.BoxGeometry(.014, .06, .52), blue, 0, .03, -.5);
+    for (let c = 0; c < 4; c += 1) {
+      addPart(new RoundedBoxGeometry(.078, .125, .028, 2, .006), gunmetal, 0, .03, -.32 - c * .125);
+    }
+    // Tactical carry-handle rail bridge
+    addPart(new RoundedBoxGeometry(.052, .026, .34, 2, .006), gunmetal, 0, .148, -.06);
+    addPart(new THREE.BoxGeometry(.04, .062, .042), darkAlloy, 0, .112, .06);
+    addPart(new THREE.BoxGeometry(.04, .062, .042), darkAlloy, 0, .112, -.18);
+    addRail(.166, .08, -.2, .048);
+    addPart(new RoundedBoxGeometry(.054, .19, .092, 2, .012), polymer, 0, -.14, -.12, .18);
+    addPart(new THREE.BoxGeometry(.012, .12, .014), blue, .03, -.13, -.12, .18);
+    addGripAndGuard(.22, .32, true);
+    muzzleZ = -.89; muzzleY = .035;
+  } else if (id === "striker-dmr") {
+    const blue = glow(0x55b8ff, .95);
+    // Long-range precision designated marksman rifle
+    addPart(new RoundedBoxGeometry(.13, .145, .64, 3, .02), darkAlloy, 0, -.005, .06);
+    addPart(new RoundedBoxGeometry(.14, .065, .54, 2, .012), gunmetal, 0, .048, .0);
+    addRail(.094, .24, -.46, .06);
+    addBolts(.072, .046, [.18, .06, -.06, -.18]);
+    // Free-float M-LOK handguard + long fluted barrel + knurled suppressor
+    addPart(new RoundedBoxGeometry(.095, .098, .44, 2, .014), darkAlloy, 0, .032, -.44);
+    addVents(.049, .032, -.28, 5, .065, blue);
+    addPart(new THREE.CylinderGeometry(.019, .024, .78, 12), chrome, 0, .032, -.78, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.036, .036, .26, 14), polymer, 0, .032, -1.18, Math.PI / 2);
+    for (let r = 0; r < 5; r += 1) {
+      addPart(new THREE.CylinderGeometry(.039, .039, .012, 14), gunmetal, 0, .032, -1.09 - r * .045, Math.PI / 2);
+    }
+    // Dual-ring variable sniper scope with recessed glass lens & elevation turret
+    addPart(new THREE.CylinderGeometry(.038, .032, .46, 16), gunmetal, 0, .165, -.08, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.048, .038, .12, 16), darkAlloy, 0, .165, -.31, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.044, .044, .014, 16), opticGlass, 0, .165, -.372, Math.PI / 2);
+    addPart(new THREE.TorusGeometry(.044, .004, 6, 16), blue, 0, .165, -.372);
+    addPart(new THREE.CylinderGeometry(.018, .018, .036, 10), chrome, 0, .208, -.06);
+    for (const rz of [.06, -.18]) {
+      addPart(new THREE.BoxGeometry(.032, .085, .036), darkAlloy, 0, .115, rz);
+    }
+    addPart(new RoundedBoxGeometry(.056, .145, .11, 2, .01), polymer, 0, -.13, -.14, .12);
+    addGripAndGuard(.24, .36, true);
+    muzzleZ = -1.34; muzzleY = .032;
+  } else if (id === "scout-pistol") {
+    const silver = glow(0xd2e0e2, .9);
+    // Crisp realistic sci-fi tactical sidearm
+    addPart(new RoundedBoxGeometry(.078, .078, .4, 2, .014), gunmetal, 0, .042, -.05);
+    addPart(new RoundedBoxGeometry(.072, .054, .32, 2, .012), polymer, 0, -.018, -.01);
+    addPart(new THREE.CylinderGeometry(.018, .018, .11, 10), chrome, 0, .042, -.29, Math.PI / 2);
+    // Slide serrations
+    for (let s = 0; s < 4; s += 1) {
+      for (const side of [-1, 1]) {
+        addPart(new THREE.BoxGeometry(.006, .042, .01), darkAlloy, side * .039, .045, .11 - s * .022);
+      }
+    }
+    // Tritium iron sights
+    addPart(new THREE.BoxGeometry(.01, .022, .016), silver, -.02, .09, .12);
+    addPart(new THREE.BoxGeometry(.01, .022, .016), silver, .02, .09, .12);
+    addPart(new THREE.BoxGeometry(.01, .024, .016), glow(0x43f4d0, .95), 0, .09, -.22);
+    // Under-barrel tactical flashlight module
+    addPart(new RoundedBoxGeometry(.048, .036, .12, 2, .008), darkAlloy, 0, -.052, -.16);
+    addPart(new THREE.CylinderGeometry(.014, .014, .01, 10), silver, 0, -.052, -.222, Math.PI / 2);
+    addGripAndGuard(.1, 0, false);
+    muzzleZ = -.38; muzzleY = .042;
+  } else if (id === "vector-repeater") {
+    const silver = glow(0xd2e0e2, .9);
+    // Angular low-bore PDW / Vector-style carbine
+    addPart(new RoundedBoxGeometry(.13, .165, .48, 3, .018), gunmetal, 0, .015, .02);
+    addPart(new RoundedBoxGeometry(.12, .072, .42, 2, .012), polymer, 0, .062, -.02);
+    addRail(.104, .2, -.22, .06);
+    addBolts(.068, .045, [.14, .0, -.14]);
+    // Signature angled deep magwell housing
+    addPart(new RoundedBoxGeometry(.095, .21, .16, 2, .015), darkAlloy, 0, -.115, -.14, .2);
+    addPart(new RoundedBoxGeometry(.054, .25, .082, 2, .01), polymer, 0, -.16, -.155, .2);
+    // Shrouded short barrel + flat muzzle brake
+    addPart(new THREE.CylinderGeometry(.024, .028, .34, 12), chrome, 0, .042, -.38, Math.PI / 2);
+    addPart(new RoundedBoxGeometry(.068, .078, .12, 2, .01), darkAlloy, 0, .042, -.52);
+    addVents(.036, .042, -.5, 2, .042, silver);
+    addHoloOptic(.114, -.02, 0x43f4d0);
+    addGripAndGuard(.2, .26, true);
+    muzzleZ = -.62; muzzleY = .042;
+  } else if (id === "scrap-shotgun") {
+    const amber = glow(0xff9b35, .92);
+    // Rugged pump-action combat trench shotgun
+    addPart(new RoundedBoxGeometry(.135, .155, .52, 3, .018), darkAlloy, 0, .0, .08);
+    addPart(new RoundedBoxGeometry(.14, .082, .36, 2, .014), gunmetal, 0, .036, .04);
+    addBolts(.072, .036, [.14, .04, -.08]);
+    // Heavy steel barrel + ventilated heat shield + lower magazine tube
+    addPart(new THREE.CylinderGeometry(.034, .038, .72, 14), chrome, 0, .052, -.52, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.044, .044, .44, 10, 1, false, -Math.PI * .65, Math.PI * 1.3), darkAlloy, 0, .055, -.4, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.026, .026, .62, 12), gunmetal, 0, -.025, -.47, Math.PI / 2);
+    // Ribbed tactical pump forend
+    addPart(new RoundedBoxGeometry(.108, .088, .26, 2, .018), polymer, 0, -.035, -.44);
+    for (let r = 0; r < 5; r += 1) {
+      addPart(new THREE.BoxGeometry(.114, .092, .016), rubber, 0, -.035, -.34 - r * .048);
+    }
+    // Side shell saddle with 4 brass-capped shells
+    addPart(new THREE.BoxGeometry(.016, .078, .24), rubber, -.076, .03, .02);
+    for (let s = 0; s < 4; s += 1) {
+      const sz = .1 - s * .052;
+      addPart(new THREE.CylinderGeometry(.014, .014, .062, 8), amber, -.088, .038, sz);
+      addPart(new THREE.CylinderGeometry(.0145, .0145, .02, 8), brass, -.088, .012, sz);
+    }
+    addPart(new THREE.BoxGeometry(.014, .036, .018), glow(0xd2e0e2, .95), 0, .095, -.84);
+    addGripAndGuard(.24, .32, true);
+    muzzleZ = -.92; muzzleY = .052;
+  } else {
+    // trench-rifle — rugged modular infantry assault rifle
+    const silver = glow(0xd2e0e2, .9);
+    addPart(new RoundedBoxGeometry(.13, .15, .56, 3, .018), gunmetal, 0, .0, .04);
+    addPart(new RoundedBoxGeometry(.136, .068, .48, 2, .012), darkAlloy, 0, .054, -.02);
+    addRail(.096, .22, -.28, .062);
+    addBolts(.07, .052, [.18, .04, -.1, -.22]);
+    // Perforated steel barrel shroud + long barrel + A-frame front sight + flash hider
+    addPart(new RoundedBoxGeometry(.096, .096, .38, 2, .014), darkAlloy, 0, .032, -.4);
+    addVents(.05, .032, -.26, 4, .068, silver);
+    addPart(new THREE.CylinderGeometry(.021, .025, .64, 12), chrome, 0, .032, -.66, Math.PI / 2);
+    addPart(new THREE.CylinderGeometry(.03, .028, .12, 10), darkAlloy, 0, .032, -.98, Math.PI / 2);
+    addPart(new THREE.BoxGeometry(.022, .088, .024), darkAlloy, 0, .078, -.82);
+    addPart(new THREE.BoxGeometry(.012, .02, .012), glow(0x43f4d0, .95), 0, .124, -.82);
+    // Curved ribbed magazine
+    addPart(new RoundedBoxGeometry(.054, .23, .095, 2, .012), polymer, 0, -.155, -.14, .24);
+    addPart(new RoundedBoxGeometry(.058, .02, .1, 2, .006), gunmetal, 0, -.265, -.165, .24);
+    addHoloOptic(.108, -.02, 0x43f4d0);
+    addGripAndGuard(.24, .34, true);
+    muzzleZ = -1.06; muzzleY = .032;
+  }
+
+  // Dedicated muzzle flash sphere on each weapon model.
+  const flash = new THREE.Mesh(
+    new THREE.SphereGeometry(.09, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })
+  );
+  flash.position.set(0, muzzleY, muzzleZ);
+  group.add(flash);
+  group.userData.muzzleFlash = flash;
+
+  return { group, muzzleOffset: new THREE.Vector3(0, muzzleY, muzzleZ) };
+}
+
+for (const w of SLOT_WEAPONS) {
+  const built = buildSecondaryWeaponModel(w.id);
+  built.group.visible = false;
+  secondaryGunPivot.add(built.group);
+  secondaryGunModels.set(w.id, built.group);
+  secondaryMuzzleOffsets.set(w.id, built.muzzleOffset);
+}
+
+function syncWeaponModels() {
+  const usingSecondary = activeWeaponSlot === 1 && secondaryWeapon;
+  gun.visible = !usingSecondary;
+  secondaryGunPivot.visible = Boolean(usingSecondary);
+  for (const [id, model] of secondaryGunModels.entries()) {
+    model.visible = Boolean(usingSecondary && secondaryWeapon.id === id);
+  }
+}
+
+function activeMuzzleObject() {
+  if (activeWeaponSlot === 1 && secondaryWeapon) {
+    const model = secondaryGunModels.get(secondaryWeapon.id);
+    if (model?.userData?.muzzleFlash) return model.userData.muzzleFlash;
+  }
+  return muzzleFlash;
+}
+
 const carryRig=new THREE.Group();
 carryRig.position.set(-.4,-.36,-.82);carryRig.rotation.set(-.08,.12,0);carryRig.visible=false;camera.add(carryRig);
 const carryGlove=new THREE.Mesh(new THREE.BoxGeometry(.18,.16,.32),material(0x17242c,.5,.55));
@@ -1607,27 +2457,54 @@ function playMusicNote() {
   musicStep += 1;
 }
 
-function playShotSound() {
+function playShotSound(weapon = activeWeapon()) {
   if (!audioContext) return;
   const now = audioContext.currentTime;
+  const id = weapon?.id || "pulse-rifle";
+  const profiles = {
+    "solaris-railgun": { type: "sawtooth", start: 420, end: 36, dur: .28, gain: .42, noiseDur: .16, noiseGain: .34, chime: 980 },
+    "void-scatter": { type: "sawtooth", start: 115, end: 28, dur: .22, gain: .44, noiseDur: .16, noiseGain: .38 },
+    "hyperion-smg": { type: "triangle", start: 290, end: 92, dur: .055, gain: .22, noiseDur: .04, noiseGain: .16 },
+    "cryo-carbine": { type: "sine", start: 680, end: 180, dur: .11, gain: .28, noiseDur: .06, noiseGain: .2, chime: 1420 },
+    "volt-burst": { type: "sawtooth", start: 520, end: 110, dur: .09, gain: .27, noiseDur: .05, noiseGain: .22 },
+    "striker-dmr": { type: "triangle", start: 190, end: 40, dur: .18, gain: .38, noiseDur: .12, noiseGain: .3 },
+    "scout-pistol": { type: "square", start: 260, end: 78, dur: .075, gain: .24, noiseDur: .045, noiseGain: .18 },
+    "vector-repeater": { type: "square", start: 210, end: 64, dur: .07, gain: .25, noiseDur: .05, noiseGain: .2 },
+    "scrap-shotgun": { type: "sawtooth", start: 120, end: 30, dur: .2, gain: .42, noiseDur: .15, noiseGain: .36 },
+    "trench-rifle": { type: "square", start: 165, end: 48, dur: .11, gain: .32, noiseDur: .07, noiseGain: .26 },
+  };
+  const p = profiles[id] || { type: "square", start: 150, end: 42, dur: .09, gain: .32, noiseDur: .065, noiseGain: .24 };
   const oscillator = audioContext.createOscillator();
   const gain = audioContext.createGain();
-  oscillator.type = "square";
-  oscillator.frequency.setValueAtTime(150, now);
-  oscillator.frequency.exponentialRampToValueAtTime(42, now + .09);
-  gain.gain.setValueAtTime(.32, now);
-  gain.gain.exponentialRampToValueAtTime(.0001, now + .11);
+  oscillator.type = p.type;
+  oscillator.frequency.setValueAtTime(p.start, now);
+  oscillator.frequency.exponentialRampToValueAtTime(p.end, now + p.dur);
+  gain.gain.setValueAtTime(p.gain, now);
+  gain.gain.exponentialRampToValueAtTime(.0001, now + p.dur + .02);
   oscillator.connect(gain).connect(sfxBus);
   oscillator.start(now);
-  oscillator.stop(now + .12);
+  oscillator.stop(now + p.dur + .03);
 
-  const buffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate * .065), audioContext.sampleRate);
+  if (p.chime) {
+    const extra = audioContext.createOscillator();
+    const extraGain = audioContext.createGain();
+    extra.type = "sine";
+    extra.frequency.setValueAtTime(p.chime, now);
+    extra.frequency.exponentialRampToValueAtTime(p.chime * .35, now + p.dur * .8);
+    extraGain.gain.setValueAtTime(.14, now);
+    extraGain.gain.exponentialRampToValueAtTime(.0001, now + p.dur * .85);
+    extra.connect(extraGain).connect(sfxBus);
+    extra.start(now);
+    extra.stop(now + p.dur);
+  }
+
+  const buffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate * p.noiseDur), audioContext.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
   const noise = audioContext.createBufferSource();
   const noiseGain = audioContext.createGain();
   noise.buffer = buffer;
-  noiseGain.gain.value = .24;
+  noiseGain.gain.value = p.noiseGain;
   noise.connect(noiseGain).connect(sfxBus);
   noise.start(now);
 }
@@ -1954,23 +2831,141 @@ function playScrapBurrowSound(enemy, phase) {
   });
 }
 
-function createImpact(point) {
-  const preset=GRAPHICS_PRESETS[activeGraphicsPreset];
-  while(activeImpacts.length>=preset.impactLimit){scene.remove(activeImpacts.shift());}
-  const impact = new THREE.Mesh(impactGeometry, impactMaterial);
-  impact.position.copy(point);
-  scene.add(impact);
-  activeImpacts.push(impact);
+function createImpact(point, weapon = PRIMARY_WEAPON) {
+  const preset = GRAPHICS_PRESETS[activeGraphicsPreset];
+  while (activeImpacts.length >= preset.impactLimit) { scene.remove(activeImpacts.shift()); }
+  const id = weapon?.id || "pulse-rifle";
+  const color = id === "scrap-shotgun" ? 0xff9b35 : (weapon?.color ?? 0x43f4d0);
+
+  if (id === "pulse-rifle") {
+    const impact = new THREE.Mesh(impactGeometry, impactMaterial);
+    impact.position.copy(point);
+    scene.add(impact);
+    activeImpacts.push(impact);
+    window.setTimeout(() => {
+      scene.remove(impact);
+      const index = activeImpacts.indexOf(impact);
+      if (index >= 0) activeImpacts.splice(index, 1);
+    }, 600 + preset.povDetail * 1200);
+    return;
+  }
+
+  const group = new THREE.Group();
+  group.position.copy(point);
+  const isBig = id === "solaris-railgun" || id === "void-scatter" || id === "striker-dmr";
+  const dotSize = id === "solaris-railgun" ? .2 : isBig ? .13 : .075;
+  const dotGeo = new THREE.SphereGeometry(dotSize, 8, 8);
+  const dotMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .95, depthWrite: false, blending: THREE.AdditiveBlending });
+  group.add(new THREE.Mesh(dotGeo, dotMat));
+
+  let ringGeo = null;
+  let ringMat = null;
+  if (id === "solaris-railgun" || id === "void-scatter" || id === "cryo-carbine" || id === "volt-burst" || id === "striker-dmr") {
+    ringGeo = new THREE.TorusGeometry(id === "solaris-railgun" ? .38 : .22, id === "solaris-railgun" ? .035 : .018, 6, 18);
+    ringMat = new THREE.MeshBasicMaterial({ color: id === "solaris-railgun" ? 0xfff0b0 : color, transparent: true, opacity: .9, depthWrite: false, blending: THREE.AdditiveBlending });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.lookAt(camera.position);
+    group.add(ring);
+  }
+
+  scene.add(group);
+  activeImpacts.push(group);
+  const life = id === "solaris-railgun" ? 360 : id === "cryo-carbine" ? 280 : isBig ? 220 : 140;
   window.setTimeout(() => {
-    scene.remove(impact);
-    const index=activeImpacts.indexOf(impact);if(index>=0)activeImpacts.splice(index,1);
-  }, 600+preset.povDetail*1200);
+    scene.remove(group);
+    dotGeo.dispose();
+    dotMat.dispose();
+    ringGeo?.dispose();
+    ringMat?.dispose();
+    const index = activeImpacts.indexOf(group);
+    if (index >= 0) activeImpacts.splice(index, 1);
+  }, life + preset.povDetail * 120);
 }
 
-function createTracer(start, end, color = 0x8ffff0) {
-  const preset=GRAPHICS_PRESETS[activeGraphicsPreset];
-  tracerSequence+=1;
-  if(preset.tracerStride>1&&tracerSequence%preset.tracerStride!==0)return;
+function createTracer(start, end, weaponOrColor = 0x8ffff0) {
+  const preset = GRAPHICS_PRESETS[activeGraphicsPreset];
+  tracerSequence += 1;
+  const weapon = typeof weaponOrColor === "object" && weaponOrColor ? weaponOrColor : null;
+  const id = weapon?.id || "pulse-rifle";
+  if (id !== "solaris-railgun" && preset.tracerStride > 1 && tracerSequence % preset.tracerStride !== 0) return;
+  const color = id === "scrap-shotgun" ? 0xff9b35 : (weapon ? weapon.color : weaponOrColor);
+
+  const dir = new THREE.Vector3().subVectors(end, start);
+  const len = Math.max(.1, dir.length());
+  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(.5);
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+
+  if (id === "solaris-railgun") {
+    // Legendary gold railgun beam + white-hot inner core + energy shock rings
+    const beamGroup = new THREE.Group();
+    const outerGeo = new THREE.CylinderGeometry(.055, .055, len, 8, 1, true);
+    const outerMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: .65, depthWrite: false, blending: THREE.AdditiveBlending });
+    const outer = new THREE.Mesh(outerGeo, outerMat);
+    outer.position.copy(mid); outer.quaternion.copy(quat); beamGroup.add(outer);
+
+    const coreGeo = new THREE.CylinderGeometry(.018, .018, len, 6, 1, true);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .98, depthWrite: false, blending: THREE.AdditiveBlending });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.position.copy(mid); core.quaternion.copy(quat); beamGroup.add(core);
+
+    const ringDisposables = [];
+    const ringCount = Math.min(5, Math.max(2, Math.floor(len / 5)));
+    for (let r = 1; r <= ringCount; r += 1) {
+      const t = r / (ringCount + 1);
+      const rGeo = new THREE.TorusGeometry(.18, .018, 6, 14);
+      const rMat = new THREE.MeshBasicMaterial({ color: 0xffe48a, transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending });
+      const ring = new THREE.Mesh(rGeo, rMat);
+      ring.position.lerpVectors(start, end, t);
+      ring.quaternion.copy(quat);
+      ring.rotateX(Math.PI / 2);
+      beamGroup.add(ring);
+      ringDisposables.push(rGeo, rMat);
+    }
+    scene.add(beamGroup);
+    window.setTimeout(() => {
+      scene.remove(beamGroup);
+      outerGeo.dispose(); outerMat.dispose(); coreGeo.dispose(); coreMat.dispose();
+      ringDisposables.forEach((d) => d.dispose());
+    }, 180 + preset.povDetail * 110);
+    return;
+  }
+
+  if (id === "volt-burst") {
+    // Jagged electric lightning arc
+    const points = [start.clone()];
+    const segs = Math.min(10, Math.max(4, Math.floor(len / 2.2)));
+    for (let s = 1; s < segs; s += 1) {
+      const pt = new THREE.Vector3().lerpVectors(start, end, s / segs);
+      pt.x += (Math.random() - .5) * .28;
+      pt.y += (Math.random() - .5) * .28;
+      pt.z += (Math.random() - .5) * .28;
+      points.push(pt);
+    }
+    points.push(end.clone());
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const tracerMaterial = new THREE.LineBasicMaterial({ color: 0x7fd4ff, transparent: true, opacity: .98, blending: THREE.AdditiveBlending });
+    const tracer = new THREE.Line(geometry, tracerMaterial);
+    scene.add(tracer);
+    window.setTimeout(() => { scene.remove(tracer); geometry.dispose(); tracerMaterial.dispose(); }, 75 + preset.povDetail * 45);
+    return;
+  }
+
+  if (id === "striker-dmr" || id === "void-scatter" || id === "cryo-carbine" || id === "hyperion-smg") {
+    // Volumetric solid energy beams/bolts tailored per weapon
+    const radius = id === "striker-dmr" ? .026 : id === "void-scatter" ? .022 : id === "cryo-carbine" ? .018 : .013;
+    const beamLen = id === "hyperion-smg" ? Math.min(len, len * .85) : len;
+    const geo = new THREE.CylinderGeometry(radius, radius * .65, beamLen, 6, 1, true);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: id === "striker-dmr" ? .92 : .84, depthWrite: false, blending: THREE.AdditiveBlending });
+    const beam = new THREE.Mesh(geo, mat);
+    beam.position.copy(mid);
+    beam.quaternion.copy(quat);
+    scene.add(beam);
+    const life = id === "striker-dmr" ? 130 : id === "cryo-carbine" ? 95 : id === "void-scatter" ? 85 : 42;
+    window.setTimeout(() => { scene.remove(beam); geo.dispose(); mat.dispose(); }, life + preset.povDetail * 40);
+    return;
+  }
+
+  // Crisp colored tracer line for Pulse Rifle & common weapons
   const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
   const tracerMaterial = new THREE.LineBasicMaterial({
     color,
@@ -1984,7 +2979,7 @@ function createTracer(start, end, color = 0x8ffff0) {
     scene.remove(tracer);
     geometry.dispose();
     tracerMaterial.dispose();
-  }, 35+preset.povDetail*35);
+  }, (id === "scrap-shotgun" ? 58 : 38) + preset.povDetail * 35);
 }
 
 function gameplayActive() {
@@ -1994,8 +2989,9 @@ function gameplayActive() {
 function shoot() {
   if (!gameplayActive() || missionComplete || gameOver || reloading) return;
   initAudio();
+  const weapon = activeWeapon();
   const now = performance.now();
-  if (now - lastShot < 125) return;
+  if (now - lastShot < weapon.fireRate) return;
   lastShot = now;
   raycaster.setFromCamera(screenCenter,camera);
   const machineButtonHit=raycaster.intersectObjects(machineHitMeshes,false)[0];
@@ -2007,31 +3003,41 @@ function shoot() {
   }
 
   if(!noReloadMode)ammo -= 1;
-  else ammo=MAGAZINE_CAPACITY;
+  else ammo=weapon.mag;
+  if (activeWeaponSlot === 0) primaryAmmo = ammo;
+  else secondaryAmmo = ammo;
   ammoEl.textContent = String(ammo);
   recoil = 1;
   const povDetail=GRAPHICS_PRESETS[activeGraphicsPreset].povDetail;
-  muzzleFlash.material.opacity = .45+povDetail*.55;
-  muzzleFlash.scale.setScalar((.55 + Math.random() * .65)*(.72+povDetail*.28));
+  const activeMuzzle = activeMuzzleObject();
+  activeMuzzle.material.color.setHex(weapon.color);
+  activeMuzzle.material.opacity = .45+povDetail*.55;
+  activeMuzzle.scale.setScalar((.55 + Math.random() * .65)*(.72+povDetail*.28));
   crosshair.classList.add("firing");
   window.setTimeout(() => {
-    muzzleFlash.material.opacity = 0;
+    activeMuzzle.material.opacity = 0;
     crosshair.classList.remove("firing");
   }, 55);
-  playShotSound();
+  playShotSound(weapon);
 
-  raycaster.setFromCamera(screenCenter, camera);
-  const hit = raycaster.intersectObjects([...shootableSurfaces, ...enemyHitMeshes, ...abilityHitMeshes], false)[0];
   const tracerStart = new THREE.Vector3();
-  muzzleFlash.getWorldPosition(tracerStart);
-  const tracerEnd = hit
-    ? hit.point.clone()
-    : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, raycaster.far);
-  createTracer(tracerStart, tracerEnd);
-  if (hit) {
-    createImpact(hit.point);
-    if (hit.object.userData.enemy) damageEnemy(hit.object.userData.enemy, 25, hit.object.name,true);
-    else if (hit.object.userData.abilityEffect) damageAbilityEffect(hit.object.userData.abilityEffect, 25);
+  activeMuzzle.getWorldPosition(tracerStart);
+  const pellets = weapon.pellets || 1;
+  for (let p = 0; p < pellets; p += 1) {
+    const aimOffset = pellets > 1 || weapon.spread > 0
+      ? new THREE.Vector2((Math.random() - .5) * weapon.spread * 2, (Math.random() - .5) * weapon.spread * 2)
+      : screenCenter;
+    raycaster.setFromCamera(aimOffset, camera);
+    const hit = raycaster.intersectObjects([...shootableSurfaces, ...enemyHitMeshes, ...abilityHitMeshes], false)[0];
+    const tracerEnd = hit
+      ? hit.point.clone()
+      : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, raycaster.far);
+    createTracer(tracerStart, tracerEnd, weapon);
+    if (hit) {
+      createImpact(hit.point, weapon);
+      if (hit.object.userData.enemy) damageEnemy(hit.object.userData.enemy, weapon.damage, hit.object.name, true);
+      else if (hit.object.userData.abilityEffect) damageAbilityEffect(hit.object.userData.abilityEffect, weapon.damage);
+    }
   }
   if (ammo === 0 && !noReloadMode) statusEl.textContent = "Magazine empty - press R";
 }
@@ -2040,24 +3046,119 @@ function updateAmmoWarning(){
   ammoWarningEl.classList.toggle("hidden",noReloadMode||ammo>0||reloading||!gameplayActive()||missionComplete||gameOver);
 }
 
-function playReloadSound(stage){
+function mechFoleyNoise(freq, q, duration, volume, delay = 0, filterType = "bandpass") {
+  if (!audioContext || !sfxBus) return;
+  const now = audioContext.currentTime + delay;
+  const length = Math.max(64, Math.floor(audioContext.sampleRate * duration));
+  const buffer = audioContext.createBuffer(1, length, audioContext.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i += 1) {
+    const env = Math.pow(1 - i / length, 1.8);
+    data[i] = (Math.random() * 2 - 1) * env;
+  }
+  const source = audioContext.createBufferSource();
+  source.buffer = buffer;
+  const filter = audioContext.createBiquadFilter();
+  filter.type = filterType;
+  filter.frequency.setValueAtTime(freq, now);
+  filter.Q.setValueAtTime(q, now);
+  const gain = audioContext.createGain();
+  gain.gain.setValueAtTime(Math.max(.0002, volume), now);
+  gain.gain.exponentialRampToValueAtTime(.0001, now + duration);
+  source.connect(filter).connect(gain).connect(sfxBus);
+  source.start(now);
+  source.stop(now + duration + .01);
+}
+
+function mechFoleyThud(startFreq, endFreq, duration, volume, delay = 0) {
+  if (!audioContext || !sfxBus) return;
+  const now = audioContext.currentTime + delay;
+  const osc = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(startFreq, now);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(24, endFreq), now + duration);
+  gain.gain.setValueAtTime(Math.max(.0002, volume), now);
+  gain.gain.exponentialRampToValueAtTime(.0001, now + duration);
+  osc.connect(gain).connect(sfxBus);
+  osc.start(now);
+  osc.stop(now + duration + .02);
+}
+
+function playReloadSound(stage, weapon = activeWeapon()) {
   initAudio();
-  if(stage===0){
-    tone(185,.055,.075,"square");tone(92,.09,.045,"triangle",sfxBus,.025);
-  }else if(stage===1){
-    tone(118,.12,.055,"sawtooth");tone(72,.08,.04,"square",sfxBus,.06);
-  }else if(stage===2){
-    tone(145,.09,.085,"square");tone(310,.065,.06,"triangle",sfxBus,.035);
-  }else if(stage===3){
-    tone(420,.055,.075,"square");tone(190,.11,.065,"sawtooth",sfxBus,.06);tone(560,.04,.035,"triangle",sfxBus,.14);
-  }else{
-    tone(690,.07,.04,"sine");tone(920,.08,.025,"sine",sfxBus,.055);
+  const id = weapon?.id || "pulse-rifle";
+  // Heavy steel, crisp pistol, pressurized cryo hiss, pump shotgun, or rifle bolt foley.
+  const pitch = id === "solaris-railgun" ? .68
+    : id === "void-scatter" ? .76
+      : id === "scrap-shotgun" ? .82
+        : id === "striker-dmr" ? .88
+          : id === "trench-rifle" ? .95
+            : id === "hyperion-smg" ? 1.28
+              : id === "scout-pistol" ? 1.38
+                : id === "vector-repeater" ? 1.15
+                  : id === "cryo-carbine" ? 1.05
+                    : id === "volt-burst" ? 1.12
+                      : 1.0;
+
+  if (stage === 0) {
+    // Magazine release latch click
+    mechFoleyNoise(2400 * pitch, 3.2, .05, .24);
+    mechFoleyThud(160 * pitch, 72 * pitch, .06, .16, .01);
+  } else if (stage === 1) {
+    // Slide out / eject / cryo vent hiss
+    if (id === "cryo-carbine") {
+      mechFoleyNoise(4600, 1.4, .22, .16, 0, "highpass");
+    } else if (id === "scrap-shotgun") {
+      mechFoleyNoise(1300, 2.2, .07, .24);
+      mechFoleyThud(120, 62, .06, .18, .02);
+      mechFoleyNoise(1450, 2.2, .07, .24, .18);
+      mechFoleyThud(128, 66, .06, .18, .2);
+    } else {
+      mechFoleyNoise(1500 * pitch, 2.0, .1, .2);
+      mechFoleyThud(110 * pitch, 55 * pitch, .07, .14, .03);
+    }
+  } else if (stage === 2) {
+    // Fresh magazine seat / drum slam
+    mechFoleyNoise(1900 * pitch, 2.6, .065, .26);
+    mechFoleyThud(135 * pitch, 52 * pitch, .1, .28, .005);
+    mechFoleyNoise(3200 * pitch, 4.0, .035, .18, .04);
+  } else if (stage === 3) {
+    // Bolt rack / slide pull / pump rack / rail lock
+    if (id === "scrap-shotgun") {
+      // Classic chuk-chuk pump action
+      mechFoleyNoise(1200, 2.4, .085, .3);
+      mechFoleyThud(105, 55, .07, .22);
+      mechFoleyNoise(2200, 3.0, .075, .3, .11);
+      mechFoleyThud(140, 68, .08, .26, .115);
+    } else if (id === "solaris-railgun") {
+      // Heavy mechanical breech slam + lock latch
+      mechFoleyNoise(900, 2.2, .12, .32);
+      mechFoleyThud(95, 36, .16, .34);
+      mechFoleyNoise(2800, 3.6, .05, .22, .12);
+    } else if (id === "striker-dmr") {
+      // Crisp bolt-action pull & forward lock
+      mechFoleyNoise(2600, 3.5, .06, .24);
+      mechFoleyNoise(1700, 2.5, .09, .26, .08);
+      mechFoleyNoise(3100, 4.0, .05, .24, .18);
+      mechFoleyThud(150, 70, .07, .2, .18);
+    } else {
+      // Crisp metallic charging handle / slide snap
+      mechFoleyNoise(2300 * pitch, 2.8, .075, .24);
+      mechFoleyThud(125 * pitch, 62 * pitch, .065, .18, .01);
+      mechFoleyNoise(3400 * pitch, 3.8, .055, .26, .095);
+      mechFoleyThud(170 * pitch, 78 * pitch, .07, .22, .1);
+    }
+  } else {
+    // Subtle settled latch tick (not a sci-fi beep)
+    mechFoleyNoise(3800 * pitch, 4.5, .03, .12);
   }
 }
 
 function reload() {
-  if(noReloadMode){ammo=MAGAZINE_CAPACITY;ammoEl.textContent=String(ammo);statusEl.textContent="No Reload active - magazine locked at full";return;}
-  if (reloading || ammo === MAGAZINE_CAPACITY || !gameplayActive()) return;
+  const maxMag = activeMagCapacity();
+  if(noReloadMode){ammo=maxMag;if(activeWeaponSlot===0)primaryAmmo=ammo;else secondaryAmmo=ammo;ammoEl.textContent=String(ammo);statusEl.textContent="No Reload active - magazine locked at full";return;}
+  if (reloading || ammo === maxMag || !gameplayActive()) return;
   reloading = true;
   firingHeld=false;
   reloadStartedAt=performance.now();
@@ -2775,7 +3876,9 @@ function demolishCarriedEnemy(){
   trashStation.demolition={enemy,model:display,effects:createDemolitionEffects(),startAt,stage:0,duration:2.25};
   trashStation.activeUntil=startAt+2.35;
   playDemolitionStage(0);
-  statusEl.textContent=`Demolition started - dismantling ${enemy.type.name}`;updateEnemyCount();return true;
+  const scrapReward = Math.round((25 + enemy.typeId * 6) * (enemy.elite ? 1.5 : 1));
+  awardCredits(scrapReward, "SCRAP");
+  statusEl.textContent=`Demolition started - dismantling ${enemy.type.name} (+$${scrapReward.toLocaleString()})`;updateEnemyCount();return true;
 }
 
 function captureEnemy(enemy,machine=enemy?.processingMachine) {
@@ -2824,8 +3927,9 @@ function captureNearestEnemy() {
     const distance=playerDistanceTo(enemy.group.position);
     if(distance<nearestDistance){nearest=enemy;nearestDistance=distance;}
   }
-  if(nearest) pickUpCapturableEnemy(nearest);
-  else statusEl.textContent="No recoverable enemy nearby";
+  if(nearest){ pickUpCapturableEnemy(nearest); return; }
+  if(slotMachine && playerDistanceTo(slotMachine.group.position) < 4.2){ startSlotMachineRoll(); return; }
+  statusEl.textContent="No recoverable enemy nearby";
 }
 
 function updateCapturePrompt() {
@@ -2837,6 +3941,12 @@ function updateCapturePrompt() {
   }
   if(nearest){
     statusEl.textContent=carriedEnemy?"Carry unit to a highlighted destination":`${isMobileDevice?"Tap USE":"Press E"} to pick up ${nearest.type.name}`;
+  } else if(!carriedEnemy && slotMachine && playerDistanceTo(slotMachine.group.position)<4.4){
+    statusEl.textContent=slotMachine.rolling
+      ? "Slot Machine spinning..."
+      : slotMachine.pendingWeapon
+        ? `Press F to take ${slotMachine.pendingWeapon.name} (${slotMachine.pendingWeapon.rarityLabel})  ·  Press E to re-roll ($${SLOT_ROLL_COST.toLocaleString()})`
+        : `${isMobileDevice?"Tap USE":"Press E"} to roll Weapon Slot Machine ($${SLOT_ROLL_COST.toLocaleString()})`;
   }
 }
 
@@ -4623,7 +5733,7 @@ function damageEnemy(enemy, amount, hitPart,playerShot=false) {
     enemy.hurtSoundAt = performance.now() + 120;
   }
   statusEl.textContent = `${enemy.type.name} ${Math.max(0, Math.ceil(enemy.health))}/${enemy.maxHealth}`;
-  if (enemy.health <= 0) killEnemy(enemy);
+  if (enemy.health <= 0) killEnemy(enemy, playerShot && hitPart === "head");
 }
 
 function disposeEnemyResources(enemy) {
@@ -4649,7 +5759,27 @@ function disposeEnemyResources(enemy) {
   });
 }
 
-function killEnemy(enemy) {
+function enemyKillCredits(enemy) {
+  const base = 10 + enemy.typeId * 4 + (enemy.typeId >= 15 ? 20 : 0);
+  const bossBonus = enemy.typeId === 20 ? 190 : 0;
+  return Math.round((base + bossBonus) * (enemy.elite ? 2 : 1));
+}
+
+function awardCredits(amount, label = "") {
+  const value = Math.max(0, Math.round(Number(amount) || 0));
+  if (!value) return;
+  runCredits += value;
+  if (runCreditsEl) runCreditsEl.textContent = `$${runCredits.toLocaleString()}`;
+  if (!creditsPopupsEl) return;
+  const popup = document.createElement("span");
+  popup.textContent = label ? `+$${value.toLocaleString()} ${label}` : `+$${value.toLocaleString()}`;
+  popup.style.setProperty("--points-shift", `${(Math.random() - .5) * 12}px`);
+  popup.style.top = `${Math.min(creditsPopupsEl.childElementCount, 4) * 13}px`;
+  creditsPopupsEl.appendChild(popup);
+  window.setTimeout(() => popup.remove(), 1100);
+}
+
+function killEnemy(enemy, isHeadshot = false) {
   if (!enemy.alive || enemy.tamed) return;
   runKills += 1;
   const earnedPoints=Math.round((100 + enemy.typeId * 35 + currentWave * 12) * (enemy.elite ? 2 : 1));
@@ -4657,6 +5787,9 @@ function killEnemy(enemy) {
   markRunScoreDirty();
   runPointsEl.textContent=runPoints.toLocaleString();
   showPointsAward(earnedPoints);
+  const killCash = enemyKillCredits(enemy);
+  awardCredits(killCash);
+  if (isHeadshot) awardCredits(10, "HS");
   hideHostileTracking(enemy);
   if (enemy.typeId === 1) {
     enemy.group.visible = true;
@@ -4697,20 +5830,22 @@ function showPointsAward(points){
 function completeWave() {
   waveActive = false;
   clearAbilityEffects();
+  const waveBonus = 50 + currentWave * 25;
+  awardCredits(waveBonus, "WAVE");
   if (currentWave >= MAX_WAVES) {
     nextWaveAt=performance.now()+30000;
-    statusEl.textContent="Final wave cleared - 30 seconds to recover and process a robot";
+    statusEl.textContent=`Final wave cleared (+$${waveBonus.toLocaleString()}) - 30 seconds to recover and process a robot`;
     clearTimeout(nextWaveTimer);
     nextWaveTimer=window.setTimeout(()=>finishGame(true),30000);
     return;
   }
-  let reward = "Wave cleared";
+  let reward = `Wave cleared (+$${waveBonus.toLocaleString()})`;
   if (currentWave % 5 === 0) {
     playerHealth = Math.min(PLAYER.maxHealth, playerHealth + 30);
     ammo = MAGAZINE_CAPACITY;
     ammoEl.textContent = String(MAGAZINE_CAPACITY);
     updateHealthHud();
-    reward = "Wave cleared - health and ammo restored";
+    reward = `Wave cleared (+$${waveBonus.toLocaleString()}) - health and ammo restored`;
   }
   statusEl.textContent = `${reward}. Next wave in 6 seconds`;
   tone(440, .15, .08, "sine");
@@ -4731,8 +5866,8 @@ function finishGame(won) {
   resultLabelEl.textContent = won ? "MISSION COMPLETE" : "SUIT FAILURE";
   resultTitleEl.innerHTML = won ? "OUTPOST<br><span>RESTORED</span>" : "WAVE<br><span>FAILED</span>";
   resultCopyEl.textContent = won
-    ? `You survived all 50 waves with ${runPoints.toLocaleString()} points.`
-    : `You reached wave ${currentWave} with ${runPoints.toLocaleString()} points. Recalibrate and try again.`;
+    ? `You survived all 50 waves with ${runPoints.toLocaleString()} points and $${runCredits.toLocaleString()} earned.`
+    : `You reached wave ${currentWave} with ${runPoints.toLocaleString()} points and $${runCredits.toLocaleString()} earned. Recalibrate and try again.`;
   const isGuestRun = !window.neonAuth?.user;
   document.querySelector("#result-guest-note")?.classList.toggle("hidden", !isGuestRun);
   document.querySelector("#result-signin-button")?.classList.toggle("hidden", !isGuestRun);
@@ -4891,9 +6026,23 @@ function resetGame() {
   waveSelectEl.value = "1";
   currentWave = 0;
   runPoints = 0;
+  runCredits = 0;
   runKills = 0;
+  activeWeaponSlot = 0;
+  secondaryWeapon = null;
+  primaryAmmo = MAGAZINE_CAPACITY;
+  secondaryAmmo = 0;
   runPointsEl.textContent="0";
+  if (runCreditsEl) runCreditsEl.textContent = "$0";
   pointsPopupsEl.replaceChildren();
+  creditsPopupsEl?.replaceChildren();
+  if (slotMachine) {
+    slotMachine.rolling = false;
+    slotMachine.lastWonWeapon = null;
+    clearSlotMachineDisplay();
+    updateSlotMachineScreen("READY", "$1,500 PER ROLL", "5% LEGENDARY · 15% EPIC", "#ffd76a");
+  }
+  syncWeaponHud();
   waveActive = false;
   waveStartedAt=0;
   nextWaveAt=0;
@@ -5077,6 +6226,14 @@ noReloadButtonEl.addEventListener("click",()=>setNoReloadMode(!noReloadMode));
 godSpeedButtonEl.addEventListener("click",()=>setGodSpeedMode(!godSpeedMode));
 oneHitButtonEl.addEventListener("click",()=>setOneHitMode(!oneHitMode));
 tamedGodButtonEl.addEventListener("click",()=>setTamedGodMode(!tamedGodMode));
+grantCashButtonEl?.addEventListener("click", () => {
+  if (!testingAccessAllowed()) return;
+  initAudio();
+  awardCredits(1_000_000, "ADMIN");
+  tone(660, .1, .08, "triangle");
+  tone(880, .14, .08, "triangle", sfxBus, .08);
+  statusEl.textContent = "Admin cheat: granted +$1,000,000 cash";
+});
 changeWaveButtonEl.addEventListener("click", () => {
   if (["admin", "owner"].includes(window.neonAuth?.user?.role)) changeWaveLevel();
 });
@@ -5194,8 +6351,10 @@ window.addEventListener("keydown", (event) => {
   if (event.code === "KeyM" && !event.repeat) toggleMusic();
   if (event.code === "KeyG" && !event.repeat && ["admin", "owner"].includes(window.neonAuth?.user?.role)) setGodMode(!godMode);
   if (event.code === "KeyE" && !event.repeat) captureNearestEnemy();
-  if ((event.code === "Digit1" || event.code === "Numpad1") && !event.repeat) setSquadMode("attack");
-  if ((event.code === "Digit2" || event.code === "Numpad2") && !event.repeat) setSquadMode("protect");
+  if (event.code === "KeyF" && !event.repeat) takeSlotMachineWeapon();
+  if ((event.code === "Digit1" || event.code === "Numpad1") && !event.repeat) switchWeapon();
+  if ((event.code === "Digit2" || event.code === "Numpad2") && !event.repeat) setSquadMode("attack");
+  if ((event.code === "Digit3" || event.code === "Numpad3") && !event.repeat) setSquadMode("protect");
   if (event.code === "KeyV" && !event.repeat) toggleMasterVolume();
   if (event.code === "Minus" || event.code === "NumpadSubtract") {initAudio();setMasterVolume(masterVolume-.05);}
   if (event.code === "Equal" || event.code === "NumpadAdd") {initAudio();setMasterVolume(masterVolume+.05);}
@@ -5319,13 +6478,128 @@ function reloadPhase(value,start,end){
   return progress*progress*(3-2*progress);
 }
 
+function reloadDurationForWeapon(weapon = activeWeapon()) {
+  const durations = {
+    "solaris-railgun": 1.85,
+    "void-scatter": 1.65,
+    "hyperion-smg": 1.0,
+    "cryo-carbine": 1.45,
+    "volt-burst": 1.25,
+    "striker-dmr": 1.6,
+    "scout-pistol": .9,
+    "vector-repeater": 1.05,
+    "scrap-shotgun": 1.55,
+    "trench-rifle": 1.35,
+  };
+  return durations[weapon?.id] || RELOAD_DURATION;
+}
+
 function updateReloadAnimation(){
   gunMagazine.position.set(0,-.16,-.015);gunMagazine.rotation.set(.08,0,0);gunMagazine.visible=true;
   chargingHandle.position.set(.13,.12,.04);
   reloadHand.visible=false;
-  if(!reloading)return {drop:0,tilt:0};
+  if(!reloading)return {drop:0,tilt:0,pitch:0,roll:0,slideZ:0,sideX:0};
 
-  const progress=THREE.MathUtils.clamp((performance.now()-reloadStartedAt)/(RELOAD_DURATION*1000),0,1);
+  const weapon = activeWeapon();
+  const usingSecondary = activeWeaponSlot === 1 && secondaryWeapon;
+  const duration = reloadDurationForWeapon(weapon);
+  const progress = THREE.MathUtils.clamp((performance.now() - reloadStartedAt) / (duration * 1000), 0, 1);
+
+  if (usingSecondary) {
+    const id = weapon.id;
+    let drop = 0, tilt = 0, pitch = 0, roll = 0, slideZ = 0, sideX = 0;
+    const dip = Math.sin(Math.min(1, progress) * Math.PI);
+    const hold = progress < .84 ? reloadPhase(progress, 0, .14) : 1 - reloadPhase(progress, .84, 1);
+    const lockKick = progress > .72 ? Math.sin(reloadPhase(progress, .72, .92) * Math.PI) : 0;
+
+    if (id === "solaris-railgun") {
+      // Heavy rail breech drop, forward tip, slam-back lock
+      drop = hold * 1.45;
+      pitch = -.34 * dip + .18 * lockKick;
+      roll = .22 * hold;
+      slideZ = .14 * lockKick;
+      sideX = -.08 * hold;
+    } else if (id === "void-scatter") {
+      // Deep side roll exposing underside drum magazine, upward seat slam
+      drop = hold * 1.25 - .22 * lockKick;
+      roll = .68 * hold;
+      pitch = .16 * hold;
+      sideX = -.1 * hold;
+      slideZ = .08 * lockKick;
+    } else if (id === "hyperion-smg") {
+      // Ultra-snappy twin-mag wrist flick
+      drop = dip * .85;
+      roll = -.42 * Math.sin(progress * Math.PI * 2);
+      pitch = .24 * dip;
+      slideZ = .06 * lockKick;
+    } else if (id === "cryo-carbine") {
+      // Roll right to present left-side liquid-nitrogen tank, twist & lock
+      drop = hold * .9;
+      roll = -.58 * hold;
+      pitch = -.14 * dip;
+      slideZ = -.08 * Math.sin(reloadPhase(progress, .45, .75) * Math.PI) + .1 * lockKick;
+      sideX = .06 * hold;
+    } else if (id === "volt-burst") {
+      // Crisp high-cant capacitor flip
+      drop = hold * .75;
+      pitch = .34 * Math.sin(reloadPhase(progress, .08, .55) * Math.PI) - .12 * lockKick;
+      roll = .38 * hold;
+      slideZ = .1 * lockKick;
+    } else if (id === "striker-dmr") {
+      // Smooth inward cant + steady precision bolt cycle
+      drop = hold * .85;
+      tilt = hold * 1.2;
+      roll = .34 * hold;
+      pitch = -.08 * hold + .12 * lockKick;
+      slideZ = .17 * Math.sin(reloadPhase(progress, .72, .94) * Math.PI);
+    } else if (id === "scout-pistol") {
+      // Fast vertical speed-mag pop + sharp slide rack
+      drop = dip * 1.1;
+      pitch = .38 * dip;
+      roll = .2 * Math.sin(progress * Math.PI);
+      slideZ = .11 * lockKick;
+    } else if (id === "vector-repeater") {
+      // Tight CQB inward dip + palm slap
+      drop = hold * .92 - .16 * lockKick;
+      roll = .44 * hold;
+      pitch = .14 * hold;
+      sideX = -.06 * hold;
+      slideZ = .07 * lockKick;
+    } else if (id === "scrap-shotgun") {
+      // Tipped muzzle + 3 distinct shell-feed bumps + heavy pump rack
+      const feedBump = progress > .18 && progress < .68 ? Math.abs(Math.sin((progress - .18) / .5 * Math.PI * 3)) : 0;
+      const rack = progress > .72 && progress < .95 ? Math.sin(reloadPhase(progress, .72, .95) * Math.PI) : 0;
+      drop = hold * .95 - feedBump * .22;
+      pitch = -.28 * hold + feedBump * .1 + rack * .18;
+      roll = -.32 * hold;
+      slideZ = .2 * rack;
+    } else {
+      // trench-rifle: classic rock-and-lock
+      const rock = progress > .45 && progress < .72 ? Math.sin(reloadPhase(progress, .45, .72) * Math.PI) : 0;
+      drop = hold * .95;
+      roll = .42 * hold;
+      pitch = -.18 * rock + .1 * lockKick;
+      slideZ = .14 * lockKick;
+      sideX = -.05 * hold;
+    }
+
+    if (reloadSoundStage < 2 && progress >= .2) { reloadSoundStage = 2; playReloadSound(1, weapon); statusEl.textContent = `Reloading ${weapon.name}`; }
+    if (reloadSoundStage < 3 && progress >= .55) { reloadSoundStage = 3; playReloadSound(2, weapon); statusEl.textContent = `Reloading ${weapon.name} - magazine seated`; }
+    if (reloadSoundStage < 4 && progress >= .75) { reloadSoundStage = 4; playReloadSound(3, weapon); statusEl.textContent = `Reloading ${weapon.name} - cycling action`; }
+    if (progress >= 1) {
+      const maxMag = activeMagCapacity();
+      ammo = maxMag;
+      secondaryAmmo = ammo;
+      ammoEl.textContent = String(ammo);
+      reloading = false;
+      playReloadSound(4, weapon);
+      statusEl.textContent = `${weapon.name} ready`;
+      syncWeaponHud();
+      return { drop: 0, tilt: 0, pitch: 0, roll: 0, slideZ: 0, sideX: 0 };
+    }
+    return { drop, tilt, pitch, roll, slideZ, sideX };
+  }
+
   const lower=progress<.86?reloadPhase(progress,0,.13):1-reloadPhase(progress,.86,1);
   let magazineOffset=0;
   if(progress>=.15&&progress<.36)magazineOffset=reloadPhase(progress,.15,.36);
@@ -5375,30 +6649,36 @@ function updateReloadAnimation(){
     chargingHandle.position.z=.04+.19*charge;
   }
 
-  if(reloadSoundStage<2&&progress>=.2){reloadSoundStage=2;playReloadSound(1);statusEl.textContent="Reloading - magazine removed";}
-  if(reloadSoundStage<3&&progress>=.55){reloadSoundStage=3;playReloadSound(2);statusEl.textContent="Reloading - new power magazine";}
-  if(reloadSoundStage<4&&progress>=.75){reloadSoundStage=4;playReloadSound(3);statusEl.textContent="Reloading - charging pulse rifle";}
+  if(reloadSoundStage<2&&progress>=.2){reloadSoundStage=2;playReloadSound(1, weapon);statusEl.textContent="Reloading - ejecting magazine";}
+  if(reloadSoundStage<3&&progress>=.55){reloadSoundStage=3;playReloadSound(2, weapon);statusEl.textContent="Reloading - magazine seated";}
+  if(reloadSoundStage<4&&progress>=.75){reloadSoundStage=4;playReloadSound(3, weapon);statusEl.textContent="Reloading - charging pulse rifle";}
   if(progress>=1){
-    ammo=MAGAZINE_CAPACITY;ammoEl.textContent=String(MAGAZINE_CAPACITY);reloading=false;
+    const maxMag = activeMagCapacity();
+    ammo=maxMag;
+    if(activeWeaponSlot===0)primaryAmmo=ammo;else secondaryAmmo=ammo;
+    ammoEl.textContent=String(ammo);reloading=false;
     gunMagazine.visible=true;reloadHand.visible=false;chargingHandle.position.set(.13,.12,.04);
-    playReloadSound(4);statusEl.textContent="Weapon ready";
-    return {drop:0,tilt:0};
+    playReloadSound(4, weapon);statusEl.textContent="Weapon ready";
+    syncWeaponHud();
+    return {drop:0,tilt:0,pitch:0,roll:0,slideZ:0,sideX:0};
   }
-  return {drop:lower,tilt:lower};
+  return {drop:lower,tilt:lower,pitch:0,roll:0,slideZ:0,sideX:0};
 }
 
 function updateGunDisplay(){
-  const state=`${ammo}:${reloading?1:0}`;
+  const weapon = activeWeapon();
+  const state=`${weapon.id}:${ammo}:${reloading?1:0}`;
   if(state===gunDisplayState)return;
   gunDisplayState=state;
   const context=gunDisplayCanvas.getContext("2d");
+  const lowAmmo = ammo <= Math.ceil(weapon.mag * .25);
   context.clearRect(0,0,gunDisplayCanvas.width,gunDisplayCanvas.height);
   context.fillStyle="rgba(2,12,18,.94)";context.fillRect(2,2,252,92);
-  context.strokeStyle=ammo<=8?"#ff4057":"#43f4d0";context.lineWidth=5;context.strokeRect(4.5,4.5,247,87);
-  context.fillStyle=ammo<=8?"#ff5268":"#84ffe6";context.font="900 45px monospace";context.textAlign="left";context.fillText(String(ammo).padStart(2,"0"),18,59);
-  context.font="800 14px monospace";context.textAlign="right";context.fillText(reloading?"RECHARGE":"PULSE // READY",238,34);
-  context.fillStyle="rgba(220,245,245,.55)";context.font="700 12px monospace";context.fillText("32 CELL MAG",238,60);
-  for(let bar=0;bar<8;bar+=1){context.fillStyle=bar<Math.ceil(ammo/4)?(ammo<=8?"#ff4057":"#43f4d0"):"#183139";context.fillRect(112+bar*16,72,11,6);}
+  context.strokeStyle=lowAmmo?"#ff4057":weapon.hex;context.lineWidth=5;context.strokeRect(4.5,4.5,247,87);
+  context.fillStyle=lowAmmo?"#ff5268":weapon.hex;context.font="900 45px monospace";context.textAlign="left";context.fillText(String(ammo).padStart(2,"0"),18,59);
+  context.font="800 13px monospace";context.textAlign="right";context.fillText(reloading?"RECHARGE":weapon.name.slice(0,14).toUpperCase(),238,34);
+  context.fillStyle="rgba(220,245,245,.55)";context.font="700 12px monospace";context.fillText(`${weapon.mag} CELL MAG`,238,60);
+  for(let bar=0;bar<8;bar+=1){context.fillStyle=bar<Math.ceil(ammo/(weapon.mag/8))?(lowAmmo?"#ff4057":weapon.hex):"#183139";context.fillRect(112+bar*16,72,11,6);}
   gunDisplayTexture.needsUpdate=true;
 }
 
@@ -5407,24 +6687,29 @@ function updateWeapon(delta, elapsed) {
   const moving = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD") || Math.abs(mobileMove.x) + Math.abs(mobileMove.z) > .08;
   const bob = moving && gameplayActive() ? Math.sin(elapsed * 10) : 0;
   const reloadMotion=updateReloadAnimation();
-  gun.position.x = .48 + bob * .008 - reloadMotion.drop*.1;
+  gun.position.x = .48 + bob * .008 - reloadMotion.drop*.1 + (reloadMotion.sideX || 0);
   gun.position.y = -.4 + Math.abs(bob) * .012 + recoil * .045 - reloadMotion.drop*.055;
-  gun.position.z = -.78 + recoil * .13 + reloadMotion.drop*.055;
-  gun.rotation.x = recoil * .08 - reloadMotion.tilt*.055;
-  gun.rotation.z = bob * .008 + reloadMotion.tilt*.17;
+  gun.position.z = -.78 + recoil * .13 + reloadMotion.drop*.055 + (reloadMotion.slideZ || 0);
+  gun.rotation.x = recoil * .08 - reloadMotion.tilt*.055 + (reloadMotion.pitch || 0);
+  gun.rotation.z = bob * .008 + reloadMotion.tilt*.17 + (reloadMotion.roll || 0);
+  secondaryGunPivot.position.copy(gun.position);
+  secondaryGunPivot.rotation.copy(gun.rotation);
   updateGunDisplay();
   const graphicsPreset=GRAPHICS_PRESETS[activeGraphicsPreset];
   const updatePovMaterials=graphicsPreset.povVisualStride===1||renderFrame%graphicsPreset.povVisualStride===0;
   if(updatePovMaterials){
     const energyPulse=.82+Math.sin(elapsed*7)*.14+recoil*.3;
     gunEnergyCoreMaterial.opacity=THREE.MathUtils.clamp(.5+energyPulse*graphicsPreset.povDetail,.45,1);
+    const maxMag = activeMagCapacity();
+    const lowAmmo = ammo <= Math.ceil(maxMag * .25);
+    const activeHex = activeWeapon().color;
     gunAmmoCells.forEach((cell,index)=>{
-      const active=index<Math.ceil(ammo/(MAGAZINE_CAPACITY/gunAmmoCells.length));
-      cell.visible=active;cell.material.color.setHex(ammo<=8?0xff4057:0x43f4d0);
+      const active=index<Math.ceil(ammo/(maxMag/gunAmmoCells.length));
+      cell.visible=active;cell.material.color.setHex(lowAmmo?0xff4057:activeHex);
       cell.material.opacity=.55+graphicsPreset.povDetail*(.17+Math.sin(elapsed*5+index)*.2);
     });
     gunVentMaterials.forEach((ventMaterial,index)=>{
-      ventMaterial.color.setHex(reloading?0xff8b3d:ammo<=8?0xff4057:0x43f4d0);
+      ventMaterial.color.setHex(reloading?0xff8b3d:lowAmmo?0xff4057:activeHex);
       ventMaterial.opacity=.24+graphicsPreset.povDetail*(.11+Math.sin(elapsed*(reloading?11:4)+index)*.22+recoil*.25);
     });
     gunReticle.scale.setScalar(1+recoil*.5+Math.sin(elapsed*3)*.04);
@@ -5594,6 +6879,7 @@ function animate() {
   flushPlayerDamageFeedback();
   updateSpawnGates(delta,elapsed);
   updateTamingMachines(delta,elapsed);
+  updateSlotMachine(delta,elapsed);
   updateCarryTutorial(elapsed);
   updateWeapon(delta, elapsed);
   updatePlayerDeathAnimation();
