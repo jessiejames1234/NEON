@@ -112,8 +112,20 @@
             <label><span>WAVE</span><input id="edit-wave" name="wave" type="number" min="1" max="50" step="1" required /></label>
             <label><span>KILLS</span><input id="edit-kills" name="kills" type="number" min="0" max="1000000" step="1" required /></label>
           </div>
+          <div id="password-edit-fields" class="edit-fields hidden">
+            <label><span>NEW PASSWORD</span><input id="edit-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="7" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*[0-9]).{7,16}" title="Use 7 to 16 characters with at least 1 letter and 1 number." required /></label>
+            <p class="edit-hint">7–16 characters, with at least 1 letter and 1 number.</p>
+            <label><span>CONFIRM NEW PASSWORD</span><input id="edit-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="7" maxlength="16" pattern="(?=.*[A-Za-z])(?=.*[0-9]).{7,16}" title="Repeat the new password." required /></label>
+          </div>
+          <div id="password-confirm-fields" class="edit-fields hidden">
+            <div class="danger-note">
+              <strong>2ND CONFIRMATION REQUIRED</strong>
+              <p>You are about to replace the password for <b id="confirm-target-username">---</b>. All active sessions for this account will be signed out immediately.</p>
+            </div>
+            <label><span>TYPE USERNAME TO CONFIRM (<strong id="confirm-username-hint">---</strong>)</span><input id="edit-confirm-username" name="confirmUsername" type="text" autocomplete="off" placeholder="Enter exact username" required /></label>
+          </div>
           <p id="edit-message" class="edit-message" role="status" aria-live="polite"></p>
-          <footer><button id="cancel-edit" type="button">CANCEL</button><button id="save-edit" type="submit">SAVE CHANGES</button></footer>
+          <footer><button id="back-edit" class="hidden" type="button">BACK</button><button id="cancel-edit" type="button">CANCEL</button><button id="save-edit" type="submit">SAVE CHANGES</button></footer>
         </form>
       </section>
     </div>

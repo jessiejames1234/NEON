@@ -1,4 +1,6 @@
 const SESSION_COOKIE = "__Host-neon_session";
+const PBKDF2_ITERATIONS = 100_000;
+const PASSWORD_HASH_BYTES = 32;
 const JSON_HEADERS = {
   "Cache-Control": "no-store",
   "Content-Type": "application/json; charset=utf-8",
@@ -11,7 +13,37 @@ function json(data, status = 200) {
 
 function readCookie(request, name) {
   const match = request.headers.get("Cookie")?.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : "";
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return "";
+  }
+}
+
+function bytesToBase64(bytes) {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+async function hashPassword(password, salt) {
+  const passwordKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations: PBKDF2_ITERATIONS,
+    },
+    passwordKey,
+    PASSWORD_HASH_BYTES * 8,
+  );
+  return bytesToBase64(new Uint8Array(derivedBits));
 }
 
 async function sha256Hex(value) {
@@ -180,6 +212,53 @@ export async function onRequestPatch({ request, env }) {
         `).bind(username, user.username),
       ]);
       return json({ success: true, message: `${username}'s account was updated.` });
+    }
+
+    if (body.entity === "user" && body.action === "set-password") {
+      if (manager.role !== "owner") {
+        return json({ error: "Only an owner can change user passwords." }, 403);
+      }
+      const password = String(body.password ?? "");
+      const confirmPassword = String(body.confirmPassword ?? "");
+      const confirmUsername = String(body.confirmUsername ?? "").trim();
+
+      if (password.length < 7 || password.length > 16 || !/[a-z]/i.test(password) || !/\d/.test(password)) {
+        return json({ error: "Password must be 7–16 characters and contain at least 1 letter and 1 number." }, 400);
+      }
+      if (password !== confirmPassword) {
+        return json({ error: "Passwords do not match." }, 400);
+      }
+
+      const user = await env.LEADERBOARD_DB.prepare(
+        "SELECT id, username, role, status FROM users WHERE id = ?1 LIMIT 1",
+      ).bind(id).first();
+      if (!user) return json({ error: "User not found." }, 404);
+      if (confirmUsername.toLowerCase() !== String(user.username).toLowerCase()) {
+        return json({ error: `Type "${user.username}" to confirm this password change.` }, 400);
+      }
+
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const passwordHash = await hashPassword(password, salt);
+
+      await env.LEADERBOARD_DB.batch([
+        env.LEADERBOARD_DB.prepare(`
+          UPDATE users
+          SET password_hash = ?1,
+              password_salt = ?2,
+              password_iterations = ?3,
+              password_algorithm = 'PBKDF2-SHA256',
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?4
+        `).bind(passwordHash, bytesToBase64(salt), PBKDF2_ITERATIONS, id),
+        env.LEADERBOARD_DB.prepare("DELETE FROM sessions WHERE user_id = ?1").bind(id),
+        env.LEADERBOARD_DB.prepare("DELETE FROM password_resets WHERE user_id = ?1").bind(id),
+      ]);
+
+      return json({
+        success: true,
+        selfUpdated: Number(user.id) === Number(manager.id),
+        message: `${user.username}'s password was updated and all active sessions were signed out.`,
+      });
     }
 
     if (body.entity === "score" && body.action === "edit") {

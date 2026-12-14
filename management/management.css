@@ -101,7 +101,15 @@ td.points { color:var(--cyan); font-weight:800; }
 .edit-dialog footer { display:flex; justify-content:flex-end; gap:8px; margin-top:5px; }
 .edit-dialog footer button { min-height:41px; padding:0 17px; border:1px solid rgba(255,255,255,.17); color:#9eb5b7; background:rgba(255,255,255,.04); }
 .edit-dialog footer button[type="submit"] { border-color:rgba(67,244,208,.48); color:#03100d; background:var(--cyan); }
+.edit-dialog footer button[type="submit"].danger-submit { border-color:rgba(255,93,115,.65); color:#fff; background:#d91f3d; }
 .edit-dialog footer button:disabled { cursor:wait; opacity:.45; }
+.edit-hint { margin:-8px 0 0; color:#6d898c; font-size:10px; letter-spacing:.05em; }
+.danger-note { padding:12px 14px; border:1px solid rgba(255,93,115,.42); background:rgba(255,48,72,.08); display:grid; gap:6px; }
+.danger-note strong { color:#ff6d82; font:800 10px Inter,sans-serif; letter-spacing:.14em; }
+.danger-note p { margin:0; color:#e6d5d8; font-size:11px; line-height:1.5; }
+.danger-note b { color:#fff; }
+.action-dropdown .action-password { color:#ffd76a; }
+.action-dropdown .action-password:hover { color:#0b0800; background:#ffd76a; }
 
 @media (max-width:760px) {
   .management-shell { padding:18px; }

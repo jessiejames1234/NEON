@@ -1,5 +1,5 @@
 const RESET_SECONDS = 60 * 15;
-const GENERIC_MESSAGE = "Forgot Password is still under development and does not send real emails yet.";
+const GENERIC_MESSAGE = "If that email is registered, a password reset link has been sent.";
 
 const JSON_HEADERS = {
   "Cache-Control": "no-store",

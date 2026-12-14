@@ -413,8 +413,8 @@ forgotForm?.addEventListener("submit", async (event) => {
     });
     forgotForm.reset();
     setAuthMessage(
-      payload.message || "Forgot Password is still under development and does not send real emails yet.",
-      "error",
+      payload.message || "If that email is registered, a password reset link has been sent.",
+      "success",
     );
   } catch (error) {
     setAuthMessage(error.message);

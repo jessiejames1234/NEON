@@ -12,6 +12,12 @@ const editForm = document.querySelector("#edit-form");
 const editMessage = document.querySelector("#edit-message");
 const userEditFields = document.querySelector("#user-edit-fields");
 const scoreEditFields = document.querySelector("#score-edit-fields");
+const passwordEditFields = document.querySelector("#password-edit-fields");
+const passwordConfirmFields = document.querySelector("#password-confirm-fields");
+const backEditButton = document.querySelector("#back-edit");
+const saveEditButton = document.querySelector("#save-edit");
+const confirmTargetUsername = document.querySelector("#confirm-target-username");
+const confirmUsernameHint = document.querySelector("#confirm-username-hint");
 const usersPanel = document.querySelector("#users-panel");
 const scoresPanel = document.querySelector("#scores-panel");
 const usersViewButton = document.querySelector("#users-view-button");
@@ -93,7 +99,12 @@ function openActionDropdown(toggle, entity, record) {
   closeActionDropdown();
   activeActionToggle = toggle;
   toggle.setAttribute("aria-expanded", "true");
-  if (isOwner()) actionDropdown.append(dropdownButton("EDIT", "action-edit", "edit", entity, record));
+  if (isOwner()) {
+    actionDropdown.append(dropdownButton("EDIT", "action-edit", "edit", entity, record));
+    if (entity === "user") {
+      actionDropdown.append(dropdownButton("CHANGE PASSWORD", "action-password", "password", entity, record));
+    }
+  }
   if (entity === "user") {
     const activating = record.status === "inactive";
     actionDropdown.append(dropdownButton(
@@ -279,35 +290,72 @@ async function updateRecord(body) {
   return payload;
 }
 
+function toggleFieldGroup(group, active) {
+  group.classList.toggle("hidden", !active);
+  group.querySelectorAll("input, select").forEach((field) => {
+    field.disabled = !active;
+  });
+}
+
 function closeEditModal() {
   editing = null;
   editForm.reset();
   editMessage.textContent = "";
+  backEditButton.classList.add("hidden");
+  saveEditButton.classList.remove("danger-submit");
+  saveEditButton.textContent = "SAVE CHANGES";
   editModal.classList.add("hidden");
   document.body.classList.remove("modal-open");
 }
 
+function setPasswordModalStep(step) {
+  if (!editing || editing.entity !== "password") return;
+  editing.step = step;
+  const confirming = step === "confirm";
+  toggleFieldGroup(passwordEditFields, !confirming);
+  toggleFieldGroup(passwordConfirmFields, confirming);
+  backEditButton.classList.toggle("hidden", !confirming);
+  saveEditButton.classList.toggle("danger-submit", confirming);
+  saveEditButton.textContent = confirming ? "CONFIRM & UPDATE PASSWORD" : "CONTINUE";
+  editMessage.textContent = "";
+  if (confirming) {
+    confirmTargetUsername.textContent = editing.username;
+    confirmUsernameHint.textContent = editing.username;
+    const input = document.querySelector("#edit-confirm-username");
+    input.value = "";
+    input.focus();
+  } else {
+    document.querySelector("#edit-new-password")?.focus();
+  }
+}
+
 function openEditModal(entity, id) {
   closeActionDropdown();
-  const source = entity === "user" ? records.users : records.scores;
+  const source = entity === "score" ? records.scores : records.users;
   const record = source.find((item) => Number(item.id) === Number(id));
   if (!record) return;
-  editing = { entity, id: Number(id) };
+  editing = entity === "password"
+    ? { entity: "password", id: Number(id), username: record.username, step: "input", pendingPassword: "", pendingConfirm: "" }
+    : { entity, id: Number(id) };
   editMessage.textContent = "";
-  userEditFields.classList.toggle("hidden", entity !== "user");
-  scoreEditFields.classList.toggle("hidden", entity !== "score");
-  userEditFields.querySelectorAll("input, select").forEach((field) => {
-    field.disabled = entity !== "user";
-  });
-  scoreEditFields.querySelectorAll("input, select").forEach((field) => {
-    field.disabled = entity !== "score";
-  });
+  backEditButton.classList.add("hidden");
+  saveEditButton.classList.remove("danger-submit");
+  saveEditButton.textContent = entity === "password" ? "CONTINUE" : "SAVE CHANGES";
+  toggleFieldGroup(userEditFields, entity === "user");
+  toggleFieldGroup(scoreEditFields, entity === "score");
+  toggleFieldGroup(passwordEditFields, entity === "password");
+  toggleFieldGroup(passwordConfirmFields, false);
 
   if (entity === "user") {
     editModalTitle.textContent = `EDIT USER // ${record.username}`;
     document.querySelector("#edit-username").value = record.username;
     document.querySelector("#edit-email").value = record.email;
     document.querySelector("#edit-role").value = record.role;
+  } else if (entity === "password") {
+    editModalTitle.textContent = `CHANGE PASSWORD // ${record.username}`;
+    document.querySelector("#edit-new-password").value = "";
+    document.querySelector("#edit-confirm-password").value = "";
+    document.querySelector("#edit-confirm-username").value = "";
   } else {
     editModalTitle.textContent = `EDIT SCORE // ${record.player_name}`;
     document.querySelector("#edit-points").value = Number(record.score || 0);
@@ -317,13 +365,23 @@ function openEditModal(entity, id) {
 
   editModal.classList.remove("hidden");
   document.body.classList.add("modal-open");
-  (entity === "user" ? document.querySelector("#edit-username") : document.querySelector("#edit-points"))?.focus();
+  const focusEl = entity === "user"
+    ? "#edit-username"
+    : entity === "password"
+      ? "#edit-new-password"
+      : "#edit-points";
+  document.querySelector(focusEl)?.focus();
 }
 
 async function handleActionButton(button) {
   const id = Number(button.dataset.id);
   if (button.dataset.action === "edit") {
     openEditModal(button.dataset.entity, id);
+    return;
+  }
+  if (button.dataset.action === "password") {
+    if (!isOwner()) return;
+    openEditModal("password", id);
     return;
   }
   if (button.dataset.action === "status") {
@@ -417,6 +475,7 @@ document.addEventListener("click", (event) => {
 window.addEventListener("resize", closeActionDropdown);
 window.addEventListener("scroll", closeActionDropdown, true);
 document.querySelector("#close-edit-modal").addEventListener("click", closeEditModal);
+backEditButton.addEventListener("click", () => setPasswordModalStep("input"));
 document.querySelector("#cancel-edit").addEventListener("click", closeEditModal);
 editModal.addEventListener("click", (event) => {
   if (event.target === editModal) closeEditModal();
@@ -427,8 +486,60 @@ document.addEventListener("keydown", (event) => {
 editForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!editing) return;
-  const saveButton = document.querySelector("#save-edit");
-  saveButton.disabled = true;
+
+  if (editing.entity === "password") {
+    if (editing.step === "input") {
+      const password = document.querySelector("#edit-new-password").value;
+      const confirmPassword = document.querySelector("#edit-confirm-password").value;
+      if (password.length < 7 || password.length > 16 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+        editMessage.textContent = "Password must be 7–16 characters and contain at least 1 letter and 1 number.";
+        return;
+      }
+      if (password !== confirmPassword) {
+        editMessage.textContent = "Passwords do not match.";
+        return;
+      }
+      editing.pendingPassword = password;
+      editing.pendingConfirm = confirmPassword;
+      setPasswordModalStep("confirm");
+      return;
+    }
+
+    const confirmUsername = document.querySelector("#edit-confirm-username").value.trim();
+    if (confirmUsername.toLowerCase() !== String(editing.username).toLowerCase()) {
+      editMessage.textContent = `Type "${editing.username}" exactly to confirm.`;
+      return;
+    }
+
+    saveEditButton.disabled = true;
+    editMessage.textContent = "UPDATING PASSWORD...";
+    try {
+      const payload = await updateRecord({
+        entity: "user",
+        action: "set-password",
+        id: editing.id,
+        password: editing.pendingPassword,
+        confirmPassword: editing.pendingConfirm,
+        confirmUsername,
+      });
+      closeEditModal();
+      if (payload.selfUpdated) {
+        managementApp.classList.add("hidden");
+        deniedMessage.textContent = "Your password was updated. Please sign in again from the game menu.";
+        deniedPanel.classList.remove("hidden");
+        return;
+      }
+      await loadManagement();
+      managementMessage.textContent = payload.message;
+    } catch (error) {
+      editMessage.textContent = error.message;
+    } finally {
+      saveEditButton.disabled = false;
+    }
+    return;
+  }
+
+  saveEditButton.disabled = true;
   editMessage.textContent = "SAVING SECURE RECORD...";
   const body = editing.entity === "user"
     ? {
@@ -455,7 +566,7 @@ editForm.addEventListener("submit", async (event) => {
   } catch (error) {
     editMessage.textContent = error.message;
   } finally {
-    saveButton.disabled = false;
+    saveEditButton.disabled = false;
   }
 });
 loadManagement();
