@@ -46,6 +46,49 @@ function escapeHtml(value) {
 }
 
 async function sendResetEmail(env, toEmail, username, resetUrl) {
+  const subject = "Neon Outpost — Reset Your Password";
+  const html = `
+        <div style="font-family:Inter,Arial,sans-serif;background:#071019;color:#eef8f7;padding:24px;border:1px solid #1d4e52;">
+          <h2 style="margin:0 0 12px;color:#43f4d0;letter-spacing:0.08em;">NEON OUTPOST</h2>
+          <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(username)}</strong>,</p>
+          <p style="margin:0 0 20px;">We received a request to reset your password. This link expires in 15 minutes and can only be used once.</p>
+          <p style="margin:0 0 22px;">
+            <a href="${escapeHtml(resetUrl)}" style="display:inline-block;padding:12px 20px;background:#43f4d0;color:#041215;text-decoration:none;font-weight:700;letter-spacing:0.08em;">RESET PASSWORD</a>
+          </p>
+          <p style="margin:0;color:#8aa4a6;font-size:12px;">If you did not request this, you can safely ignore this email.</p>
+        </div>
+      `;
+  const text = `Hello ${username},\n\nReset your Neon Outpost password using this link (expires in 15 minutes):\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`;
+
+  // Brevo (free 300 emails/day, works with a verified Gmail sender — no domain required).
+  if (env.BREVO_API_KEY && env.BREVO_FROM_EMAIL) {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": env.BREVO_API_KEY,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender: {
+          name: env.BREVO_FROM_NAME || "Neon Outpost",
+          email: env.BREVO_FROM_EMAIL,
+        },
+        to: [{ email: toEmail, name: username }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+    });
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      console.error("Failed to send password reset email via Brevo", response.status, errorText);
+      return false;
+    }
+    return true;
+  }
+
+  // Resend fallback (requires a verified custom domain to deliver to all addresses).
   const apiKey = env.RESEND_API_KEY;
   const fromEmail = env.RESEND_FROM_EMAIL;
   if (!apiKey || !fromEmail) {
@@ -63,25 +106,15 @@ async function sendResetEmail(env, toEmail, username, resetUrl) {
     body: JSON.stringify({
       from: fromEmail,
       to: [toEmail],
-      subject: "Neon Outpost — Reset Your Password",
-      html: `
-        <div style="font-family:Inter,Arial,sans-serif;background:#071019;color:#eef8f7;padding:24px;border:1px solid #1d4e52;">
-          <h2 style="margin:0 0 12px;color:#43f4d0;letter-spacing:0.08em;">NEON OUTPOST</h2>
-          <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(username)}</strong>,</p>
-          <p style="margin:0 0 20px;">We received a request to reset your password. This link expires in 15 minutes and can only be used once.</p>
-          <p style="margin:0 0 22px;">
-            <a href="${escapeHtml(resetUrl)}" style="display:inline-block;padding:12px 20px;background:#43f4d0;color:#041215;text-decoration:none;font-weight:700;letter-spacing:0.08em;">RESET PASSWORD</a>
-          </p>
-          <p style="margin:0;color:#8aa4a6;font-size:12px;">If you did not request this, you can safely ignore this email.</p>
-        </div>
-      `,
-      text: `Hello ${username},\n\nReset your Neon Outpost password using this link (expires in 15 minutes):\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+      subject,
+      html,
+      text,
     }),
   });
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => "");
-    console.error("Failed to send password reset email", response.status, errorText);
+    console.error("Failed to send password reset email via Resend", response.status, errorText);
     return false;
   }
   return true;
