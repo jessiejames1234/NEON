@@ -204,7 +204,7 @@ let worldParticles=null;
 let renderer;
 try {
   renderer = new THREE.WebGLRenderer({
-    antialias:!['very-low','low'].includes(activeGraphicsPreset)&&(window.devicePixelRatio||1)<=1.5,
+    antialias:!isMobileDevice&&!['very-low','low'].includes(activeGraphicsPreset)&&(window.devicePixelRatio||1)<=1.5&&(navigator.hardwareConcurrency||8)>4,
     powerPreference:"high-performance",
   });
 } catch (error) {
@@ -223,21 +223,27 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = false;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.32;
 gameRoot.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x071019);
-scene.fog = new THREE.FogExp2(0x071019, 0.022);
-const skyDome=new THREE.Mesh(new THREE.SphereGeometry(68,24,14),new THREE.ShaderMaterial({
-  side:THREE.BackSide,depthWrite:false,
-  uniforms:{topColor:{value:new THREE.Color(0x102c42)},horizonColor:{value:new THREE.Color(0x071019)},glowColor:{value:new THREE.Color(0x143d42)}},
+scene.background = new THREE.Color(0x030712);
+scene.fog = new THREE.FogExp2(0x060d1c, 0.0105);
+const skyDome=new THREE.Mesh(new THREE.SphereGeometry(118,28,16),new THREE.ShaderMaterial({
+  side:THREE.BackSide,depthWrite:false,fog:false,
+  uniforms:{
+    topColor:{value:new THREE.Color(0x02040a)},
+    midColor:{value:new THREE.Color(0x061224)},
+    horizonColor:{value:new THREE.Color(0x0b2138)},
+    glowColor:{value:new THREE.Color(0x3ad6ff)},
+    accentColor:{value:new THREE.Color(0x3b2c6e)},
+  },
   vertexShader:"varying vec3 vPos; void main(){vPos=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}",
-  fragmentShader:"uniform vec3 topColor;uniform vec3 horizonColor;uniform vec3 glowColor;varying vec3 vPos;void main(){float h=clamp(normalize(vPos).y*.75+.3,0.0,1.0);vec3 c=mix(horizonColor,topColor,h);float glow=pow(max(0.0,1.0-abs(normalize(vPos).y)),7.0);gl_FragColor=vec4(c+glowColor*glow*.32,1.0);}",
+  fragmentShader:"uniform vec3 topColor;uniform vec3 midColor;uniform vec3 horizonColor;uniform vec3 glowColor;uniform vec3 accentColor;varying vec3 vPos;void main(){vec3 d=normalize(vPos);float h=clamp(d.y,0.0,1.0);vec3 c=mix(horizonColor,midColor,smoothstep(0.0,0.28,h));c=mix(c,topColor,smoothstep(0.24,0.82,h));float band=exp(-pow((d.y-0.02)*11.0,2.0));float neb=exp(-pow((d.y-0.36)*3.6,2.0))*max(0.0,sin(d.x*2.8-d.z*2.4)*0.5+0.5);c+=glowColor*band*0.18;c+=accentColor*neb*0.2;gl_FragColor=vec4(c,1.0);}",
 }));
 scene.add(skyDome);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 80);
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 165);
 camera.position.set(0, PLAYER.eyeHeight, 18);
 scene.add(camera);
 const controls = new PointerLockControls(camera, document.body);
@@ -448,7 +454,7 @@ const spawnPoints = [
 ];
 const spawnGates=[];
 
-const hemisphereLight=new THREE.HemisphereLight(0x8ecbd3,0x10151a,1.35);
+const hemisphereLight=new THREE.HemisphereLight(0xc2ecff,0x1c2838,1.72);
 scene.add(hemisphereLight);
 
 const moonLight = new THREE.DirectionalLight(0xd5faff, 2.4);
@@ -845,7 +851,33 @@ for(let slot=0;slot<5;slot+=1){
   );
   carryLabel.position.set(0,4.15,.2);carryLabel.visible=false;machine.add(carryLabel);
   const interactionHighlight=createInteractionHighlight(machine,0x35ff82);
-  const machineData={index:slot,group:machine,glass,glassMaterial,ring,ringMaterial,removeButton,buttonMaterial,slotLight,carryLabel,interactionHighlight,repairRig,repairArmRig,repairArms,repairHatches,repairScanners,repairSparks,droneDocks,recoveryRingGreen,recoveryRingYellow,recoveryRingGreenMaterial,recoveryRingYellowMaterial,processingEnemy:null,tamedEnemy:null,display:null,storedDisplay:null,readyAt:0,repairSoundAt:0,repairDeploy:0,mobileMarker:null,mobileMarkerTitle:null,mobileMarkerStatus:null,mobileRemoveButton:null};
+  const repairCosts=[0,500,1000,2000,3000];
+  const repairCost=repairCosts[slot]??0;
+  const initiallyBroken=repairCost>0;
+  const brokenOverlay=new THREE.Group();
+  const hazardBarMat=new THREE.MeshBasicMaterial({color:0xff4d33,transparent:true,opacity:.72});
+  for(const angle of [.55,-.55]){
+    const bar=new THREE.Mesh(new THREE.BoxGeometry(2.35,.14,.05),hazardBarMat);
+    bar.position.set(0,1.62,1.16);
+    bar.rotation.z=angle;
+    brokenOverlay.add(bar);
+  }
+  const crackMat=new THREE.MeshBasicMaterial({color:0x1a0806,transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false});
+  const crackPlate=new THREE.Mesh(new THREE.PlaneGeometry(2.1,2.2),crackMat);
+  crackPlate.position.set(0,1.62,1.12);
+  brokenOverlay.add(crackPlate);
+  brokenOverlay.visible=initiallyBroken;
+  machine.add(brokenOverlay);
+  const brokenLabel=createCarryActionLabel(
+    isMobileDevice?`BROKEN · TAP USE ($${repairCost.toLocaleString()})`:`BROKEN · PRESS E ($${repairCost.toLocaleString()})`,
+    "REPAIR TO UNLOCK SLOT",
+    0xff6d4a
+  );
+  brokenLabel.position.set(0,4.15,.2);
+  brokenLabel.visible=false;
+  machine.add(brokenLabel);
+  if(initiallyBroken)removeButton.visible=false;
+  const machineData={index:slot,group:machine,glass,glassMaterial,ring,ringMaterial,removeButton,buttonMaterial,slotLight,carryLabel,brokenLabel,brokenOverlay,hazardBarMat,broken:initiallyBroken,repairCost,interactionHighlight,repairRig,repairArmRig,repairArms,repairHatches,repairScanners,repairSparks,droneDocks,recoveryRingGreen,recoveryRingYellow,recoveryRingGreenMaterial,recoveryRingYellowMaterial,processingEnemy:null,tamedEnemy:null,display:null,storedDisplay:null,readyAt:0,repairSoundAt:0,repairDeploy:0,mobileMarker:null,mobileMarkerTitle:null,mobileMarkerStatus:null,mobileRemoveButton:null};
   const mobileMarker=document.createElement("div");mobileMarker.className="mobile-world-marker mobile-machine-marker";
   const mobileCopy=document.createElement("div");
   const mobileTitle=document.createElement("strong");mobileTitle.textContent=`TAMING MACHINE ${slot+1}`;
@@ -1144,7 +1176,7 @@ function updateSlotMachineScreen(title, line1, line2, colorHex = "#ffd76a") {
 function clearSlotMachineDisplay() {
   if (!slotMachine) return;
   if (slotMachine.displayModel) {
-    slotMachine.displayPivot.remove(slotMachine.displayModel);
+    slotMachine.displayModel.visible = false;
     slotMachine.displayModel = null;
   }
   slotMachine.displayPivot.visible = false;
@@ -1154,19 +1186,26 @@ function clearSlotMachineDisplay() {
 
 function showSlotMachineDisplayWeapon(weapon, isPending = true) {
   if (!slotMachine || !weapon) return;
+  if (!slotMachine.displayModels) slotMachine.displayModels = new Map();
   if (slotMachine.displayModel) {
-    slotMachine.displayPivot.remove(slotMachine.displayModel);
+    slotMachine.displayModel.visible = false;
     slotMachine.displayModel = null;
   }
-  const built = buildSecondaryWeaponModel(weapon.id);
-  built.group.scale.setScalar(.86);
-  built.group.rotation.set(0, Math.PI / 2, 0);
-  built.group.position.set(0, -.02, 0);
-  if (built.group.userData?.muzzleFlash) built.group.userData.muzzleFlash.visible = false;
-  slotMachine.displayModel = built.group;
+  let cached = slotMachine.displayModels.get(weapon.id);
+  if (!cached) {
+    const built = buildSecondaryWeaponModel(weapon.id);
+    built.group.scale.setScalar(.86);
+    built.group.rotation.set(0, Math.PI / 2, 0);
+    built.group.position.set(0, -.02, 0);
+    if (built.group.userData?.muzzleFlash) built.group.userData.muzzleFlash.visible = false;
+    slotMachine.displayPivot.add(built.group);
+    cached = built.group;
+    slotMachine.displayModels.set(weapon.id, cached);
+  }
+  cached.visible = true;
+  slotMachine.displayModel = cached;
   slotMachine.displayPivot.rotation.set(0, 0, 0);
   slotMachine.displayPivot.position.y = 2.24;
-  slotMachine.displayPivot.add(built.group);
   slotMachine.displayHaloMat.color.setHex(weapon.color);
   slotMachine.glassFrontMat.color.setHex(weapon.color);
   slotMachine.displayPivot.visible = true;
@@ -1311,6 +1350,411 @@ bridgeSignContext.strokeStyle="#43f4d0";bridgeSignContext.lineWidth=5;bridgeSign
 bridgeSignContext.fillStyle="#bffff3";bridgeSignContext.font="700 31px monospace";bridgeSignContext.textAlign="center";bridgeSignContext.fillText("AUXILIARY PLATFORM",256,59);
 const bridgeSignTexture=new THREE.CanvasTexture(bridgeSignCanvas);bridgeSignTexture.colorSpace=THREE.SRGBColorSpace;
 const bridgeSign=new THREE.Mesh(new THREE.PlaneGeometry(7.5,1.4),new THREE.MeshBasicMaterial({map:bridgeSignTexture,transparent:true,side:THREE.DoubleSide}));bridgeSign.position.set(0,4,-49.42);scene.add(bridgeSign);
+
+// Outpost architectural makeover: Orbital Space Station (starfield + giant ringed planet + titanium hangar).
+// Procedural canvas PBR textures + shared geometry + zero extra shadow maps or point lights.
+let cyberBeacons = [];
+let cyberCones = [];
+let orbitalPlanet = null;
+let orbitalRing = null;
+{
+  const archGroup = new THREE.Group();
+  scene.add(archGroup);
+
+  function createTitaniumWallTexture(accentHex = "#43f4d0", repeatX = 4) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 256;
+    const ctx = c.getContext("2d");
+    // Sleek brushed titanium gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, "#2d3d4e");
+    grad.addColorStop(0.5, "#233140");
+    grad.addColorStop(0.88, "#17222f");
+    grad.addColorStop(1, "#101824");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+    // Clean horizontal aerospace hull plating
+    for (let y = 0; y < 256; y += 64) {
+      ctx.fillStyle = y % 128 === 0 ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.05)";
+      ctx.fillRect(0, y, 512, 62);
+      ctx.fillStyle = "rgba(6,12,20,0.55)";
+      ctx.fillRect(0, y + 62, 512, 2);
+      ctx.fillStyle = "rgba(180,225,255,0.14)";
+      ctx.fillRect(0, y, 512, 1.5);
+    }
+    // Precision vertical bulkhead seams + small recessed fasteners
+    for (let x = 0; x < 512; x += 128) {
+      ctx.fillStyle = "rgba(6,12,20,0.6)";
+      ctx.fillRect(x, 0, 2.5, 256);
+      ctx.fillStyle = "rgba(190,230,255,0.16)";
+      ctx.fillRect(x + 2.5, 0, 1.5, 256);
+      ctx.fillStyle = "rgba(220,245,255,0.28)";
+      for (let y = 16; y < 220; y += 64) {
+        ctx.beginPath(); ctx.arc(x + 12, y, 1.8, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x + 116, y, 1.8, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // Crisp flush neon aerospace trim strips
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(16, 48, 96, 4);
+    ctx.fillRect(272, 48, 96, 4);
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(0, 218, 512, 3);
+    ctx.globalAlpha = 1;
+    // Subtle clean titanium sheen band at bottom
+    ctx.fillStyle = "rgba(15, 24, 36, 0.9)";
+    ctx.fillRect(0, 224, 512, 32);
+    ctx.fillStyle = "rgba(180, 225, 255, 0.14)";
+    for (let sx = 12; sx < 512; sx += 64) {
+      ctx.fillRect(sx, 236, 40, 4);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(repeatX, 1);
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+
+  function createPlanetTexture() {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 256;
+    const ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, "#102448");
+    g.addColorStop(0.22, "#1c4b7a");
+    g.addColorStop(0.42, "#2f89a8");
+    g.addColorStop(0.55, "#1f5e88");
+    g.addColorStop(0.75, "#33689c");
+    g.addColorStop(1, "#0d1b38");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+    // Atmospheric swirled bands
+    const bands = [
+      [34, 18, "rgba(120,220,255,0.22)"],
+      [78, 12, "rgba(220,248,255,0.26)"],
+      [112, 22, "rgba(40,120,175,0.28)"],
+      [148, 14, "rgba(145,235,255,0.24)"],
+      [190, 20, "rgba(90,150,230,0.22)"],
+    ];
+    for (const [by, bh, col] of bands) {
+      ctx.fillStyle = col;
+      ctx.fillRect(0, by, 512, bh);
+    }
+    // Subtle oval storm eye
+    ctx.fillStyle = "rgba(175,240,255,0.28)";
+    ctx.beginPath(); ctx.ellipse(290, 118, 42, 14, -0.06, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(65,160,210,0.35)";
+    ctx.beginPath(); ctx.ellipse(290, 118, 22, 8, -0.06, 0, Math.PI * 2); ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  function createPlanetRingTexture() {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 32;
+    const ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 256, 0);
+    g.addColorStop(0.0, "rgba(110,200,255,0)");
+    g.addColorStop(0.18, "rgba(140,225,255,0.45)");
+    g.addColorStop(0.35, "rgba(220,245,255,0.65)");
+    g.addColorStop(0.48, "rgba(90,170,230,0.16)");
+    g.addColorStop(0.62, "rgba(165,235,255,0.58)");
+    g.addColorStop(0.84, "rgba(120,205,255,0.35)");
+    g.addColorStop(1.0, "rgba(110,200,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 32);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  function createBaySign(text, subtext, hexColor) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 112;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "rgba(7, 16, 28, 0.9)";
+    ctx.fillRect(0, 0, 512, 112);
+    ctx.strokeStyle = hexColor;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 504, 104);
+    ctx.fillStyle = hexColor;
+    ctx.fillRect(14, 14, 10, 84);
+    ctx.fillRect(488, 14, 10, 84);
+    ctx.textAlign = "center";
+    ctx.font = "900 42px monospace";
+    ctx.fillText(text, 256, 58);
+    ctx.fillStyle = "#e6f6ff";
+    ctx.globalAlpha = 0.84;
+    ctx.font = "700 18px monospace";
+    ctx.fillText(subtext, 256, 88);
+    ctx.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  // --- Deep-space starfield (700 crisp stars, zero fog) ---
+  const starCount = 700;
+  const starPositions = new Float32Array(starCount * 3);
+  const starColors = new Float32Array(starCount * 3);
+  const starPalette = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xbce7ff),
+    new THREE.Color(0xffe6b8),
+    new THREE.Color(0x9bd2ff),
+  ];
+  for (let i = 0; i < starCount; i += 1) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(Math.random() * 0.88 + 0.08);
+    const r = 96 + Math.random() * 14;
+    starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    starPositions[i * 3 + 1] = r * Math.cos(phi);
+    starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta) - 18;
+    const col = starPalette[i % starPalette.length];
+    const bright = .55 + Math.random() * .45;
+    starColors[i * 3] = col.r * bright;
+    starColors[i * 3 + 1] = col.g * bright;
+    starColors[i * 3 + 2] = col.b * bright;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+  starGeo.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    size: .65,
+    vertexColors: true,
+    transparent: true,
+    opacity: .92,
+    depthWrite: false,
+    fog: false,
+  }));
+  archGroup.add(stars);
+
+  // --- Giant ringed orbital planet looming overhead behind the Auxiliary Platform ---
+  const planetGroup = new THREE.Group();
+  planetGroup.position.set(-22, 34, -84);
+  archGroup.add(planetGroup);
+  orbitalPlanet = new THREE.Mesh(
+    new THREE.SphereGeometry(21, 32, 24),
+    new THREE.MeshBasicMaterial({ map: createPlanetTexture(), fog: false })
+  );
+  planetGroup.add(orbitalPlanet);
+  const planetHalo = new THREE.Mesh(
+    new THREE.SphereGeometry(22.6, 28, 20),
+    new THREE.MeshBasicMaterial({ color: 0x4cc9ff, transparent: true, opacity: .16, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  );
+  planetGroup.add(planetHalo);
+  orbitalRing = new THREE.Mesh(
+    new THREE.RingGeometry(26, 40, 64),
+    new THREE.MeshBasicMaterial({ map: createPlanetRingTexture(), transparent: true, opacity: .82, side: THREE.DoubleSide, depthWrite: false, fog: false })
+  );
+  orbitalRing.rotation.set(Math.PI * .41, .18, -.22);
+  planetGroup.add(orbitalRing);
+
+  const steelMat = material(0x2e4152, .3, .88);
+  const trimSteelMat = material(0x4e677d, .22, .94);
+  const crateMat = material(0x324657, .42, .68);
+  const cyanStripMat = new THREE.MeshBasicMaterial({ color: 0x43f4d0, transparent: true, opacity: .9 });
+  const iceStripMat = new THREE.MeshBasicMaterial({ color: 0x8be2ff, transparent: true, opacity: .9 });
+  const goldStripMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: .9 });
+  const redStripMat = new THREE.MeshBasicMaterial({ color: 0xff5a6a, transparent: true, opacity: .88 });
+  const blueStripMat = new THREE.MeshBasicMaterial({ color: 0x5ca8ff, transparent: true, opacity: .86 });
+  const violetStripMat = new THREE.MeshBasicMaterial({ color: 0xc292ff, transparent: true, opacity: .86 });
+  const bayLightMat = new THREE.MeshBasicMaterial({ color: 0xe6faff, transparent: true, opacity: .92 });
+
+  const northWallMat = new THREE.MeshStandardMaterial({ map: createTitaniumWallTexture("#43f4d0", 5), roughness: .32, metalness: .84 });
+  const westWallMat = new THREE.MeshStandardMaterial({ map: createTitaniumWallTexture("#ffd76a", 3), roughness: .32, metalness: .84 });
+  const eastWallMat = new THREE.MeshStandardMaterial({ map: createTitaniumWallTexture("#ff5a6a", 3), roughness: .32, metalness: .84 });
+
+  const addArchBox = (w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(unitBoxGeometry, mat);
+    m.scale.set(w, h, d);
+    m.position.set(x, y, z);
+    if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+    archGroup.add(m);
+    return m;
+  };
+  const addFloorLine = (w, d, mat, x, z, y = .018) => {
+    const m = new THREE.Mesh(unitBoxGeometry, mat);
+    m.scale.set(w, .012, d);
+    m.position.set(x, y, z);
+    archGroup.add(m);
+    return m;
+  };
+  const addCoolantPipe = (x, z, height, glowMat) => {
+    const pipe = new THREE.Mesh(unitCylinderGeometry, trimSteelMat);
+    pipe.scale.set(.105, height, .105);
+    pipe.position.set(x, height * .5, z);
+    archGroup.add(pipe);
+    for (let y = 1.1; y < height - .4; y += 1.45) {
+      const collar = new THREE.Mesh(unitCylinderGeometry, glowMat);
+      collar.scale.set(.14, .08, .14);
+      collar.position.set(x, y, z);
+      archGroup.add(collar);
+    }
+  };
+  const addVolumetricCone = (x, z, hexColor, radius = 2.8, height = 7.0) => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: hexColor,
+      transparent: true,
+      opacity: .06,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 18, 1, true), mat);
+    cone.position.set(x, height * .5, z);
+    archGroup.add(cone);
+    cyberCones.push({ mesh: cone, mat, base: .06, phase: Math.random() * Math.PI * 2 });
+  };
+
+  // --- Auxiliary Platform: sleek titanium hangar walls ---
+  const northClad = new THREE.Mesh(new THREE.PlaneGeometry(31.4, 5.2), northWallMat);
+  northClad.position.set(0, 2.6, -49.18);
+  archGroup.add(northClad);
+  const westClad = new THREE.Mesh(new THREE.PlaneGeometry(19.6, 5.2), westWallMat);
+  westClad.rotation.y = Math.PI / 2;
+  westClad.position.set(-15.58, 2.6, -39.25);
+  archGroup.add(westClad);
+  const eastClad = new THREE.Mesh(new THREE.PlaneGeometry(19.6, 5.2), eastWallMat);
+  eastClad.rotation.y = -Math.PI / 2;
+  eastClad.position.set(15.58, 2.6, -39.25);
+  archGroup.add(eastClad);
+
+  for (let x = -15; x <= 15; x += 5) {
+    addArchBox(.46, 5.6, .34, steelMat, x, 2.8, -49.06);
+    addArchBox(.08, 4.1, .08, iceStripMat, x, 2.7, -48.88);
+  }
+  addArchBox(31.4, .28, .3, trimSteelMat, 0, 5.25, -49.02);
+  addArchBox(30.8, .08, .1, iceStripMat, 0, 5.06, -48.86);
+  addCoolantPipe(-14.2, -48.7, 6.2, cyanStripMat);
+  addCoolantPipe(14.2, -48.7, 6.2, cyanStripMat);
+  addCoolantPipe(-15.1, -34.2, 6.2, goldStripMat);
+  addCoolantPipe(-15.1, -43.8, 6.2, goldStripMat);
+  addCoolantPipe(15.1, -34.2, 6.2, redStripMat);
+  addCoolantPipe(15.1, -43.8, 6.2, redStripMat);
+
+  // Backlit bay signs
+  const tamingSign = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 1.85), new THREE.MeshBasicMaterial({ map: createBaySign("TAMING BAY", "CONTAINMENT UNITS 01–05", "#43f4d0"), transparent: true }));
+  tamingSign.position.set(0, 6.1, -48.8);
+  archGroup.add(tamingSign);
+  const armorySign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.4), new THREE.MeshBasicMaterial({ map: createBaySign("ARMORY ROLL", "SLOT MACHINE · $1,500", "#ffd76a"), transparent: true }));
+  armorySign.rotation.y = Math.PI / 2;
+  armorySign.position.set(-15.42, 5.95, -39.0);
+  archGroup.add(armorySign);
+  const crushSign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.4), new THREE.MeshBasicMaterial({ map: createBaySign("DISMANTLER", "SCRAP RECOVERY CHUTE", "#ff5a6a"), transparent: true }));
+  crushSign.rotation.y = -Math.PI / 2;
+  crushSign.position.set(15.42, 5.95, -39.0);
+  archGroup.add(crushSign);
+
+  // Sleek open-top orbital arches (framing the giant ringed planet overhead!)
+  for (const tz of [-34.2, -43.5]) {
+    addArchBox(31.8, .34, .48, steelMat, 0, 7.25, tz);
+    addArchBox(24.0, .09, .14, bayLightMat, 0, 7.04, tz);
+    for (const sx of [-15.5, 15.5]) {
+      addArchBox(.52, 7.4, .52, steelMat, sx, 3.7, tz);
+      addArchBox(2.2, .22, .26, trimSteelMat, sx + (sx < 0 ? 1.0 : -1.0), 6.45, tz, 0, 0, sx < 0 ? .58 : -.58);
+    }
+  }
+  addVolumetricCone(-13.2, -39.0, 0xffd76a, 2.7, 7.1);
+  addVolumetricCone(12.8, -39.0, 0xff5a6a, 3.0, 7.1);
+  addVolumetricCone(0, -46.2, 0x43f4d0, 4.4, 7.1);
+
+  // Crisp neon floor zones & guidance lanes
+  addFloorLine(25.2, .16, cyanStripMat, 0, -44.2);
+  addFloorLine(25.2, .08, iceStripMat, 0, -43.75);
+  addFloorLine(4.6, .11, goldStripMat, -13.1, -36.4);
+  addFloorLine(4.6, .11, goldStripMat, -13.1, -41.6);
+  addFloorLine(.11, 5.3, goldStripMat, -10.8, -39.0);
+  addFloorLine(.11, 5.3, goldStripMat, -15.4, -39.0);
+  for (let gx = -9.6; gx <= -2.4; gx += 1.8) addFloorLine(.95, .12, goldStripMat, gx, -39.0);
+  addFloorLine(5.4, .11, redStripMat, 12.9, -36.2);
+  addFloorLine(5.4, .11, redStripMat, 12.9, -41.8);
+  addFloorLine(.11, 5.7, redStripMat, 10.2, -39.0);
+  addFloorLine(.11, 5.7, redStripMat, 15.5, -39.0);
+  for (let rx = 2.4; rx <= 9.2; rx += 1.7) addFloorLine(.95, .12, redStripMat, rx, -39.0);
+
+  // Non-blocking titanium corner crates & bridge bollards
+  for (const [cx, cz, cw, ch, cd] of [
+    [-14.5, -31.2, 1.15, .92, 1.15],
+    [-14.4, -32.4, .85, .65, .85],
+    [14.5, -31.2, 1.15, .95, 1.15],
+    [14.4, -32.5, .85, .62, .85],
+    [-14.5, -47.8, 1.0, .82, 1.0],
+    [14.5, -47.8, 1.0, .82, 1.0],
+  ]) {
+    addArchBox(cw, ch, cd, crateMat, cx, ch * .5, cz);
+    addArchBox(cw * 1.05, .06, cd * 1.05, trimSteelMat, cx, ch * .86, cz);
+  }
+  for (const bx of [-10.35, -6.15, 6.15, 10.35]) {
+    addArchBox(.22, .96, .22, steelMat, bx, .48, -29.35);
+    addArchBox(.26, .1, .26, iceStripMat, bx, .88, -29.35);
+  }
+
+  // --- Main Arena: central orbital seal, bridge portals, sector ribs ---
+  for (const [rIn, rOut, rMat] of [[3.2, 3.45, cyanStripMat], [4.75, 4.92, iceStripMat], [6.2, 6.32, blueStripMat]]) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(rIn, rOut, 48), rMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = .022;
+    archGroup.add(ring);
+  }
+  for (const [bx, pMat] of [[-8.25, cyanStripMat], [8.25, iceStripMat]]) {
+    addArchBox(5.2, .46, .62, trimSteelMat, bx, 4.2, -24.75);
+    addArchBox(4.3, .11, .16, pMat, bx, 3.92, -24.5);
+    for (const sx of [-2.35, 2.35]) {
+      addArchBox(.44, 4.35, .56, steelMat, bx + sx, 2.17, -24.75);
+      addArchBox(.1, 3.6, .1, pMat, bx + sx, 2.0, -24.44);
+    }
+  }
+  for (let z = -16; z <= 16; z += 8) {
+    addArchBox(.32, 4.8, .5, steelMat, 24.42, 2.4, z);
+    addArchBox(.08, 3.8, .1, iceStripMat, 24.22, 2.45, z);
+    addArchBox(.32, 4.8, .5, steelMat, -24.42, 2.4, z);
+    addArchBox(.08, 3.8, .1, violetStripMat, -24.22, 2.45, z);
+  }
+  for (let x = -16; x <= 16; x += 8) {
+    addArchBox(.5, 4.8, .32, steelMat, x, 2.4, 24.42);
+    addArchBox(.1, 3.8, .08, blueStripMat, x, 2.45, 24.22);
+  }
+  for (const [tx, tz, tMat] of [
+    [-20, -20, cyanStripMat],
+    [20, -20, iceStripMat],
+    [-20, 20, violetStripMat],
+    [20, 20, blueStripMat],
+  ]) {
+    addArchBox(.18, 7.0, .18, tMat, tx + (tx < 0 ? .52 : -.52), 3.6, tz + (tz < 0 ? .52 : -.52));
+  }
+
+  // --- Distant orbital station wings, solar arrays, and navigation beacons ---
+  const solarMat = new THREE.MeshBasicMaterial({ color: 0x164468, transparent: true, opacity: .85, fog: false });
+  const beaconGeo = new THREE.SphereGeometry(.42, 8, 8);
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (i / 8) * Math.PI * 2 + .25;
+    const dist = 58 + (i % 2) * 10;
+    const ox = Math.cos(angle) * dist;
+    const oz = Math.sin(angle) * dist - 14;
+    const oy = 6 + (i % 3) * 5;
+    // Sleek titanium pylon + solar wing fins
+    const pylon = new THREE.Mesh(unitBoxGeometry, trimSteelMat);
+    pylon.scale.set(1.2, 22, 1.2);
+    pylon.position.set(ox, oy - 6, oz);
+    archGroup.add(pylon);
+    const wing = new THREE.Mesh(unitBoxGeometry, solarMat);
+    wing.scale.set(14, 3.6, .25);
+    wing.position.set(ox, oy + 2, oz);
+    wing.rotation.y = -angle;
+    archGroup.add(wing);
+    const bMat = new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x43f4d0 : 0x8be2ff, transparent: true, opacity: .9, fog: false });
+    const beacon = new THREE.Mesh(beaconGeo, bMat);
+    beacon.position.set(ox, oy + 5.6, oz);
+    archGroup.add(beacon);
+    cyberBeacons.push({ mat: bMat, phase: i * 1.1 });
+  }
+}
 
 // Towers, overhead crossbeams and signal lights.
 for (const x of [-20, 20]) {
@@ -1513,11 +1957,13 @@ function applyGraphicsPreset(presetName,{resetSamples=true}={}){
   const visibleParticles=Math.round(particleCount*preset.particles);
   worldParticles.geometry.setDrawRange(0,visibleParticles);
   worldParticles.visible=visibleParticles>0;
-  camera.far=preset.cameraFar;camera.updateProjectionMatrix();
+  camera.far=Math.max(preset.cameraFar,165);camera.updateProjectionMatrix();
   renderer.toneMapping=preset.toneMapping?THREE.ACESFilmicToneMapping:THREE.NoToneMapping;
-  renderer.toneMappingExposure=preset.toneMapping?1.15:1;
-  hemisphereLight.intensity=preset.toneMapping?1.35:1.15;
+  renderer.toneMappingExposure=preset.toneMapping?1.32:1.08;
+  hemisphereLight.intensity=preset.toneMapping?1.72:1.4;
   moonHalo.visible=preset.effectDensity>=.7;
+  const showCones=preset.effectDensity>=.5;
+  for(let i=0;i<cyberCones.length;i+=1){if(cyberCones[i].mesh)cyberCones[i].mesh.visible=showCones;}
   setEnemyEffectQuality(preset.effectDensity);
   setEnemySkillEffectQuality(preset.effectDensity);
   const visibleSkyline=Math.ceil(skylineDecorations.length*preset.skyline);
@@ -2457,6 +2903,33 @@ function playMusicNote() {
   musicStep += 1;
 }
 
+const shotNoiseBufferCache = new Map();
+function getCachedNoiseBuffer(duration, decayPower = 1) {
+  const key = `${Math.max(.02, Math.round(duration * 100) / 100)}_${decayPower}`;
+  let buffer = shotNoiseBufferCache.get(key);
+  if (!buffer) {
+    const length = Math.max(64, Math.floor(audioContext.sampleRate * duration));
+    buffer = audioContext.createBuffer(1, length, audioContext.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decayPower);
+    }
+    shotNoiseBufferCache.set(key, buffer);
+  }
+  return buffer;
+}
+
+const _sharedUnitBeamGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
+const _sharedImpactDotGeo = new THREE.SphereGeometry(1, 8, 8);
+const _sharedImpactRingGeo = new THREE.TorusGeometry(1, .09, 6, 16);
+const _tracerUp = new THREE.Vector3(0, 1, 0);
+const _tracerDir = new THREE.Vector3();
+const _tracerMid = new THREE.Vector3();
+const _tracerQuat = new THREE.Quaternion();
+const _tracerStart = new THREE.Vector3();
+const _aimOffset = new THREE.Vector2();
+const _shootTargets = [];
+
 function playShotSound(weapon = activeWeapon()) {
   if (!audioContext) return;
   const now = audioContext.currentTime;
@@ -2498,9 +2971,7 @@ function playShotSound(weapon = activeWeapon()) {
     extra.stop(now + p.dur);
   }
 
-  const buffer = audioContext.createBuffer(1, Math.floor(audioContext.sampleRate * p.noiseDur), audioContext.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+  const buffer = getCachedNoiseBuffer(p.noiseDur, 1);
   const noise = audioContext.createBufferSource();
   const noiseGain = audioContext.createGain();
   noise.buffer = buffer;
@@ -2854,16 +3325,17 @@ function createImpact(point, weapon = PRIMARY_WEAPON) {
   group.position.copy(point);
   const isBig = id === "solaris-railgun" || id === "void-scatter" || id === "striker-dmr";
   const dotSize = id === "solaris-railgun" ? .2 : isBig ? .13 : .075;
-  const dotGeo = new THREE.SphereGeometry(dotSize, 8, 8);
   const dotMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .95, depthWrite: false, blending: THREE.AdditiveBlending });
-  group.add(new THREE.Mesh(dotGeo, dotMat));
+  const dotMesh = new THREE.Mesh(_sharedImpactDotGeo, dotMat);
+  dotMesh.scale.setScalar(dotSize);
+  group.add(dotMesh);
 
-  let ringGeo = null;
   let ringMat = null;
   if (id === "solaris-railgun" || id === "void-scatter" || id === "cryo-carbine" || id === "volt-burst" || id === "striker-dmr") {
-    ringGeo = new THREE.TorusGeometry(id === "solaris-railgun" ? .38 : .22, id === "solaris-railgun" ? .035 : .018, 6, 18);
+    const ringScale = id === "solaris-railgun" ? .38 : .22;
     ringMat = new THREE.MeshBasicMaterial({ color: id === "solaris-railgun" ? 0xfff0b0 : color, transparent: true, opacity: .9, depthWrite: false, blending: THREE.AdditiveBlending });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
+    const ring = new THREE.Mesh(_sharedImpactRingGeo, ringMat);
+    ring.scale.setScalar(ringScale);
     ring.lookAt(camera.position);
     group.add(ring);
   }
@@ -2873,9 +3345,7 @@ function createImpact(point, weapon = PRIMARY_WEAPON) {
   const life = id === "solaris-railgun" ? 360 : id === "cryo-carbine" ? 280 : isBig ? 220 : 140;
   window.setTimeout(() => {
     scene.remove(group);
-    dotGeo.dispose();
     dotMat.dispose();
-    ringGeo?.dispose();
     ringMat?.dispose();
     const index = activeImpacts.indexOf(group);
     if (index >= 0) activeImpacts.splice(index, 1);
@@ -2890,41 +3360,39 @@ function createTracer(start, end, weaponOrColor = 0x8ffff0) {
   if (id !== "solaris-railgun" && preset.tracerStride > 1 && tracerSequence % preset.tracerStride !== 0) return;
   const color = id === "scrap-shotgun" ? 0xff9b35 : (weapon ? weapon.color : weaponOrColor);
 
-  const dir = new THREE.Vector3().subVectors(end, start);
-  const len = Math.max(.1, dir.length());
-  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(.5);
-  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+  _tracerDir.subVectors(end, start);
+  const len = Math.max(.1, _tracerDir.length());
+  _tracerMid.addVectors(start, end).multiplyScalar(.5);
+  _tracerQuat.setFromUnitVectors(_tracerUp, _tracerDir.normalize());
 
   if (id === "solaris-railgun") {
-    // Legendary gold railgun beam + white-hot inner core + energy shock rings
+    // Legendary gold railgun beam + white-hot inner core + energy shock rings (shared geometries)
     const beamGroup = new THREE.Group();
-    const outerGeo = new THREE.CylinderGeometry(.055, .055, len, 8, 1, true);
     const outerMat = new THREE.MeshBasicMaterial({ color: 0xffd76a, transparent: true, opacity: .65, depthWrite: false, blending: THREE.AdditiveBlending });
-    const outer = new THREE.Mesh(outerGeo, outerMat);
-    outer.position.copy(mid); outer.quaternion.copy(quat); beamGroup.add(outer);
+    const outer = new THREE.Mesh(_sharedUnitBeamGeo, outerMat);
+    outer.scale.set(.055, len, .055); outer.position.copy(_tracerMid); outer.quaternion.copy(_tracerQuat); beamGroup.add(outer);
 
-    const coreGeo = new THREE.CylinderGeometry(.018, .018, len, 6, 1, true);
     const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .98, depthWrite: false, blending: THREE.AdditiveBlending });
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    core.position.copy(mid); core.quaternion.copy(quat); beamGroup.add(core);
+    const core = new THREE.Mesh(_sharedUnitBeamGeo, coreMat);
+    core.scale.set(.018, len, .018); core.position.copy(_tracerMid); core.quaternion.copy(_tracerQuat); beamGroup.add(core);
 
     const ringDisposables = [];
     const ringCount = Math.min(5, Math.max(2, Math.floor(len / 5)));
     for (let r = 1; r <= ringCount; r += 1) {
       const t = r / (ringCount + 1);
-      const rGeo = new THREE.TorusGeometry(.18, .018, 6, 14);
       const rMat = new THREE.MeshBasicMaterial({ color: 0xffe48a, transparent: true, opacity: .85, depthWrite: false, blending: THREE.AdditiveBlending });
-      const ring = new THREE.Mesh(rGeo, rMat);
+      const ring = new THREE.Mesh(_sharedImpactRingGeo, rMat);
+      ring.scale.setScalar(.18);
       ring.position.lerpVectors(start, end, t);
-      ring.quaternion.copy(quat);
+      ring.quaternion.copy(_tracerQuat);
       ring.rotateX(Math.PI / 2);
       beamGroup.add(ring);
-      ringDisposables.push(rGeo, rMat);
+      ringDisposables.push(rMat);
     }
     scene.add(beamGroup);
     window.setTimeout(() => {
       scene.remove(beamGroup);
-      outerGeo.dispose(); outerMat.dispose(); coreGeo.dispose(); coreMat.dispose();
+      outerMat.dispose(); coreMat.dispose();
       ringDisposables.forEach((d) => d.dispose());
     }, 180 + preset.povDetail * 110);
     return;
@@ -2954,14 +3422,14 @@ function createTracer(start, end, weaponOrColor = 0x8ffff0) {
     // Volumetric solid energy beams/bolts tailored per weapon
     const radius = id === "striker-dmr" ? .026 : id === "void-scatter" ? .022 : id === "cryo-carbine" ? .018 : .013;
     const beamLen = id === "hyperion-smg" ? Math.min(len, len * .85) : len;
-    const geo = new THREE.CylinderGeometry(radius, radius * .65, beamLen, 6, 1, true);
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: id === "striker-dmr" ? .92 : .84, depthWrite: false, blending: THREE.AdditiveBlending });
-    const beam = new THREE.Mesh(geo, mat);
-    beam.position.copy(mid);
-    beam.quaternion.copy(quat);
+    const beam = new THREE.Mesh(_sharedUnitBeamGeo, mat);
+    beam.scale.set(radius, beamLen, radius);
+    beam.position.copy(_tracerMid);
+    beam.quaternion.copy(_tracerQuat);
     scene.add(beam);
     const life = id === "striker-dmr" ? 130 : id === "cryo-carbine" ? 95 : id === "void-scatter" ? 85 : 42;
-    window.setTimeout(() => { scene.remove(beam); geo.dispose(); mat.dispose(); }, life + preset.povDetail * 40);
+    window.setTimeout(() => { scene.remove(beam); mat.dispose(); }, life + preset.povDetail * 40);
     return;
   }
 
@@ -3020,19 +3488,24 @@ function shoot() {
   }, 55);
   playShotSound(weapon);
 
-  const tracerStart = new THREE.Vector3();
-  activeMuzzle.getWorldPosition(tracerStart);
+  activeMuzzle.getWorldPosition(_tracerStart);
+  _shootTargets.length = 0;
+  for (let i = 0; i < shootableSurfaces.length; i += 1) _shootTargets.push(shootableSurfaces[i]);
+  for (let i = 0; i < enemyHitMeshes.length; i += 1) _shootTargets.push(enemyHitMeshes[i]);
+  for (let i = 0; i < abilityHitMeshes.length; i += 1) _shootTargets.push(abilityHitMeshes[i]);
   const pellets = weapon.pellets || 1;
   for (let p = 0; p < pellets; p += 1) {
-    const aimOffset = pellets > 1 || weapon.spread > 0
-      ? new THREE.Vector2((Math.random() - .5) * weapon.spread * 2, (Math.random() - .5) * weapon.spread * 2)
-      : screenCenter;
-    raycaster.setFromCamera(aimOffset, camera);
-    const hit = raycaster.intersectObjects([...shootableSurfaces, ...enemyHitMeshes, ...abilityHitMeshes], false)[0];
+    if (pellets > 1 || weapon.spread > 0) {
+      _aimOffset.set((Math.random() - .5) * weapon.spread * 2, (Math.random() - .5) * weapon.spread * 2);
+      raycaster.setFromCamera(_aimOffset, camera);
+    } else {
+      raycaster.setFromCamera(screenCenter, camera);
+    }
+    const hit = raycaster.intersectObjects(_shootTargets, false)[0];
     const tracerEnd = hit
       ? hit.point.clone()
       : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, raycaster.far);
-    createTracer(tracerStart, tracerEnd, weapon);
+    createTracer(_tracerStart, tracerEnd, weapon);
     if (hit) {
       createImpact(hit.point, weapon);
       if (hit.object.userData.enemy) damageEnemy(hit.object.userData.enemy, weapon.damage, hit.object.name, true);
@@ -3049,13 +3522,7 @@ function updateAmmoWarning(){
 function mechFoleyNoise(freq, q, duration, volume, delay = 0, filterType = "bandpass") {
   if (!audioContext || !sfxBus) return;
   const now = audioContext.currentTime + delay;
-  const length = Math.max(64, Math.floor(audioContext.sampleRate * duration));
-  const buffer = audioContext.createBuffer(1, length, audioContext.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < length; i += 1) {
-    const env = Math.pow(1 - i / length, 1.8);
-    data[i] = (Math.random() * 2 - 1) * env;
-  }
+  const buffer = getCachedNoiseBuffer(duration, 1.8);
   const source = audioContext.createBufferSource();
   source.buffer = buffer;
   const filter = audioContext.createBiquadFilter();
@@ -3641,7 +4108,7 @@ function updateCarryTutorial(elapsed){
   if(elapsed<carryTutorialRefreshAt)return;
   carryTutorialRefreshAt=elapsed+.12;
   ensureCarryTutorialLines();
-  const available=tamingMachines.filter((machine)=>!machine.processingEnemy&&!machine.tamedEnemy)
+  const available=tamingMachines.filter((machine)=>!machine.broken&&!machine.processingEnemy&&!machine.tamedEnemy)
     .sort((a,b)=>playerDistanceTo(a.group.position)-playerDistanceTo(b.group.position))[0];
   const targets=[available?.group.position,trashStation.demolition?null:trashStation.group.position];
   carryTutorialLines.forEach((line,index)=>{
@@ -3803,8 +4270,32 @@ function pickUpCapturableEnemy(enemy){
   updateEnemyCount();return true;
 }
 
+function repairBrokenMachine(machine) {
+  if (!machine || !machine.broken) return false;
+  if (runCredits < machine.repairCost) {
+    initAudio();
+    tone(180, .09, .08, "square");
+    statusEl.textContent = `Need $${machine.repairCost.toLocaleString()} cash to repair Taming Machine ${machine.index + 1} (have $${runCredits.toLocaleString()})`;
+    return true;
+  }
+  runCredits -= machine.repairCost;
+  if (runCreditsEl) runCreditsEl.textContent = `$${runCredits.toLocaleString()}`;
+  machine.broken = false;
+  machine.brokenOverlay.visible = false;
+  machine.brokenLabel.visible = false;
+  machine.removeButton.visible = true;
+  initAudio();
+  mechFoleyNoise(2400, 3.0, .08, .28);
+  mechFoleyThud(140, 62, .12, .26, .02);
+  tone(360, .1, .07, "triangle", sfxBus, .04);
+  tone(540, .14, .08, "triangle", sfxBus, .12);
+  tone(720, .2, .08, "sine", sfxBus, .2);
+  statusEl.textContent = `Taming Machine ${machine.index + 1} repaired! Chamber unlocked (-$${machine.repairCost.toLocaleString()}).`;
+  return true;
+}
+
 function depositCarriedEnemy(machine){
-  if(!carriedEnemy||!machine||machine.processingEnemy||machine.tamedEnemy)return false;
+  if(!carriedEnemy||!machine||machine.broken||machine.processingEnemy||machine.tamedEnemy)return false;
   const enemy=carriedEnemy,display=enemy.carriedDisplay;
   carryRig.remove(display);machine.group.add(display);display.position.set(0,.35,0);display.rotation.set(0,0,0);display.scale.setScalar(.42);
   display.traverse((child)=>{if(child.isMesh)child.frustumCulled=true;});
@@ -3913,14 +4404,28 @@ function captureNearestEnemy() {
   if(carriedEnemy){
     let nearestMachine=null,nearestDistance=3.2;
     for(const machine of tamingMachines){
-      if(machine.processingEnemy||machine.tamedEnemy)continue;
+      if(machine.broken||machine.processingEnemy||machine.tamedEnemy)continue;
       const distance=playerDistanceTo(machine.group.position);
       if(distance<nearestDistance){nearestMachine=machine;nearestDistance=distance;}
     }
     if(nearestMachine){depositCarriedEnemy(nearestMachine);return;}
+    let nearestBroken=null,nearestBrokenDistance=3.2;
+    for(const machine of tamingMachines){
+      if(!machine.broken)continue;
+      const distance=playerDistanceTo(machine.group.position);
+      if(distance<nearestBrokenDistance){nearestBroken=machine;nearestBrokenDistance=distance;}
+    }
+    if(nearestBroken){repairBrokenMachine(nearestBroken);return;}
     if(playerDistanceTo(trashStation.group.position)<3.3){demolishCarriedEnemy();return;}
     statusEl.textContent="Carry unit to a highlighted empty glass chamber or the red demolition chute";return;
   }
+  let nearestBroken=null,nearestBrokenDistance=3.3;
+  for(const machine of tamingMachines){
+    if(!machine.broken)continue;
+    const distance=playerDistanceTo(machine.group.position);
+    if(distance<nearestBrokenDistance){nearestBroken=machine;nearestBrokenDistance=distance;}
+  }
+  if(nearestBroken){repairBrokenMachine(nearestBroken);return;}
   let nearest=null,nearestDistance=2.8;
   for(const enemy of enemies){
     if(!enemy.capturable) continue;
@@ -3941,12 +4446,17 @@ function updateCapturePrompt() {
   }
   if(nearest){
     statusEl.textContent=carriedEnemy?"Carry unit to a highlighted destination":`${isMobileDevice?"Tap USE":"Press E"} to pick up ${nearest.type.name}`;
-  } else if(!carriedEnemy && slotMachine && playerDistanceTo(slotMachine.group.position)<4.4){
-    statusEl.textContent=slotMachine.rolling
-      ? "Slot Machine spinning..."
-      : slotMachine.pendingWeapon
-        ? `Press F to take ${slotMachine.pendingWeapon.name} (${slotMachine.pendingWeapon.rarityLabel})  ·  Press E to re-roll ($${SLOT_ROLL_COST.toLocaleString()})`
-        : `${isMobileDevice?"Tap USE":"Press E"} to roll Weapon Slot Machine ($${SLOT_ROLL_COST.toLocaleString()})`;
+  } else {
+    const brokenNear=tamingMachines.find((m)=>m.broken&&playerDistanceTo(m.group.position)<3.3);
+    if(brokenNear){
+      statusEl.textContent=`Taming Machine ${brokenNear.index+1} broken — ${isMobileDevice?"Tap USE":"Press E"} to repair ($${brokenNear.repairCost.toLocaleString()})`;
+    } else if(!carriedEnemy && slotMachine && playerDistanceTo(slotMachine.group.position)<4.4){
+      statusEl.textContent=slotMachine.rolling
+        ? "Slot Machine spinning..."
+        : slotMachine.pendingWeapon
+          ? `Press F to take ${slotMachine.pendingWeapon.name} (${slotMachine.pendingWeapon.rarityLabel})  ·  Press E to re-roll ($${SLOT_ROLL_COST.toLocaleString()})`
+          : `${isMobileDevice?"Tap USE":"Press E"} to roll Weapon Slot Machine ($${SLOT_ROLL_COST.toLocaleString()})`;
+    }
   }
 }
 
@@ -3980,7 +4490,7 @@ function updateMobileWorldUI(elapsed){
   mobileWorldUiAt=elapsed+.05;
   for(const machine of tamingMachines){machine.mobileMarker.classList.remove("visible","edge");machine.mobileRemoveButton.hidden=true;}
   const eligibleMachines=carriedEnemy
-    ? tamingMachines.filter((machine)=>!machine.processingEnemy&&!machine.tamedEnemy)
+    ? tamingMachines.filter((machine)=>!machine.broken&&!machine.processingEnemy&&!machine.tamedEnemy)
     : tamingMachines.filter((machine)=>machine.processingEnemy||machine.tamedEnemy);
   let relevantMachine=eligibleMachines.sort((a,b)=>playerDistanceTo(a.group.position)-playerDistanceTo(b.group.position))[0]||null;
   if(!relevantMachine&&!carriedEnemy){
@@ -4221,6 +4731,33 @@ function updateTamingMachines(delta,elapsed){
   const carrying=Boolean(carriedEnemy);
   if(carriedEnemy)animateTransportedEnemy(carriedEnemy,elapsed,"carry");
   for(const machine of tamingMachines){
+    if(machine.broken){
+      const flicker=.5+.5*Math.sin(elapsed*11+machine.index*2.3);
+      const nearBroken=playerDistanceTo(machine.group.position)<5.5;
+      machine.brokenOverlay.visible=true;
+      machine.hazardBarMat.opacity=.5+flicker*.32;
+      machine.removeButton.visible=false;
+      machine.ring.visible=true;
+      machine.ringMaterial.color.setHex(0xff5733);
+      machine.ringMaterial.opacity=nearBroken?(.48+flicker*.32):(.14+flicker*.14);
+      machine.ring.scale.setScalar(nearBroken?1+flicker*.04:1);
+      machine.glassMaterial.emissive.setHex(0x4a120a);
+      machine.glassMaterial.emissiveIntensity=.14+flicker*.22;
+      machine.slotLight.material.color.setHex(0xff5733);
+      machine.slotLight.material.opacity=.18+flicker*.38;
+      machine.carryLabel.visible=false;
+      machine.brokenLabel.visible=!isMobileDevice&&(nearBroken||playerDistanceTo(machine.group.position)<12);
+      if(machine.brokenLabel.visible){
+        machine.brokenLabel.material.opacity=.78+flicker*.2;
+        machine.brokenLabel.position.y=4.15+Math.sin(elapsed*4+machine.index)*.06;
+      }
+      machine.interactionHighlight.shells.forEach((shell)=>{shell.visible=false;});
+      updateMachineRepairAnimation(machine,delta,elapsed,0);
+      continue;
+    }
+    machine.brokenOverlay.visible=false;
+    machine.brokenLabel.visible=false;
+    machine.removeButton.visible=true;
     const linkedRecovery=Boolean(machine.tamedEnemy&&elapsed<(machine.tamedEnemy.tamedStunnedUntil||0));
     const machineRepairing=Boolean(machine.processingEnemy)||linkedRecovery;
     const available=!machine.processingEnemy&&!machine.tamedEnemy;
@@ -6011,6 +6548,12 @@ function resetGame() {
   scoreSaveDirty=false;
   lastSubmittedScoreSnapshot="";
   resetMachineTransport(true);
+  for(const machine of tamingMachines){
+    machine.broken=machine.repairCost>0;
+    machine.brokenOverlay.visible=machine.broken;
+    machine.brokenLabel.visible=false;
+    machine.removeButton.visible=!machine.broken;
+  }
   enemies.forEach((enemy) => {
     scene.remove(enemy.group);
     disposeEnemyResources(enemy);
@@ -6860,6 +7403,7 @@ function updateWaveStatusHud(){
 }
 
 function animate() {
+  if (document.hidden) { clock.getDelta(); return; }
   renderFrame+=1;
   const delta = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
@@ -6880,6 +7424,16 @@ function animate() {
   updateSpawnGates(delta,elapsed);
   updateTamingMachines(delta,elapsed);
   updateSlotMachine(delta,elapsed);
+  for (let i = 0; i < cyberBeacons.length; i += 1) {
+    const b = cyberBeacons[i];
+    b.mat.opacity = .2 + .78 * Math.pow(.5 + .5 * Math.sin(elapsed * 2.2 + b.phase), 3);
+  }
+  for (let i = 0; i < cyberCones.length; i += 1) {
+    const c = cyberCones[i];
+    if (!c.mesh || c.mesh.visible) c.mat.opacity = c.base + Math.sin(elapsed * 1.4 + c.phase) * .018;
+  }
+  if (orbitalPlanet) orbitalPlanet.rotation.y += delta * .018;
+  if (orbitalRing) orbitalRing.rotation.z -= delta * .006;
   updateCarryTutorial(elapsed);
   updateWeapon(delta, elapsed);
   updatePlayerDeathAnimation();
