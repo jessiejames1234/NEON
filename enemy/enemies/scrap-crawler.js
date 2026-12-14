@@ -3,55 +3,74 @@ import {alignCrawlerSegment} from "../model-utils.js";
 
 function buildModel(ctx){
   const {add,group,parts,box,sphere,cylinder,cone,torus,capsule,bodyMaterial,darkMaterial,accentMaterial,glowMaterial,redGlow,makeMaterial,THREE}=ctx;
-  const oxidized=makeMaterial(0x245f5b,.09,.62),steel=makeMaterial(0x718481,.035,.78),rust=makeMaterial(0x713a22,.045,.58),brass=makeMaterial(0xc08a2b,.08,.7),rubber=makeMaterial(0x0b1115,.01,.22),warning=makeMaterial(0xd9a536,.1,.62);
-  bodyMaterial.color.setHex(0x294d4b);bodyMaterial.emissive.setHex(0x102421);bodyMaterial.metalness=.66;bodyMaterial.roughness=.48;
-  accentMaterial.color.setHex(0x52736f);accentMaterial.emissive.setHex(0x172e2b);accentMaterial.metalness=.72;accentMaterial.roughness=.4;
+  // High-contrast orbital industrial palette so the crawler pops sharply against the blue-teal deck.
+  const oxidized=makeMaterial(0x3a434d,.05,.72),steel=makeMaterial(0x8c9aa6,.04,.84),rust=makeMaterial(0x9a4b1f,.08,.58),brass=makeMaterial(0xd99b26,.12,.78),rubber=makeMaterial(0x0b0f13,.01,.22),warning=makeMaterial(0xe58a1c,.16,.52);
+  const heatCore=new THREE.MeshBasicMaterial({color:0xff5a26});
+  const opticRed=new THREE.MeshBasicMaterial({color:0xff2a3c});
+  bodyMaterial.color.setHex(0x282e36);bodyMaterial.emissive.setHex(0x1a0b05);bodyMaterial.metalness=.78;bodyMaterial.roughness=.38;
+  accentMaterial.color.setHex(0x616c78);accentMaterial.emissive.setHex(0x1c1410);accentMaterial.metalness=.82;accentMaterial.roughness=.32;
 
-  // Low armored core: a compact salvage chassis instead of a stack of unrelated boxes.
-  parts.body=add(capsule,darkMaterial,[.7,.5,1.16],[0,.39,-.08],[Math.PI/2,0,0]);
-  add(capsule,bodyMaterial,[.62,.42,1.04],[0,.44,-.07],[Math.PI/2,0,0]);
-  add(box,rubber,[.55,.105,.83],[0,.195,-.07]);
-  add(box,oxidized,[.64,.1,.78],[0,.555,-.08]);
+  // Low armored predator chassis with tight salvage silhouette.
+  parts.body=add(capsule,darkMaterial,[.72,.5,1.2],[0,.38,-.08],[Math.PI/2,0,0]);
+  add(capsule,bodyMaterial,[.64,.43,1.08],[0,.43,-.07],[Math.PI/2,0,0]);
+  add(box,rubber,[.56,.11,.86],[0,.19,-.07]);
+  add(box,oxidized,[.66,.105,.82],[0,.545,-.08]);
 
-  // Interlocking dorsal armor and a recessed central service spine.
+  // Interlocking sloped dorsal carapace plates with glowing recessed spine vents.
   const dorsalPlates=[
-    {scale:[.54,.075,.25],position:[0,.665,-.4],rotation:[-.035,0,0],material:accentMaterial},
-    {scale:[.59,.085,.28],position:[0,.69,-.1],rotation:[.012,0,0],material:bodyMaterial},
-    {scale:[.52,.073,.23],position:[0,.665,.2],rotation:[.04,0,0],material:accentMaterial},
+    {scale:[.52,.08,.27],position:[0,.665,-.42],rotation:[-.09,0,0],material:warning},
+    {scale:[.62,.095,.3],position:[0,.7,-.1],rotation:[.015,0,0],material:bodyMaterial},
+    {scale:[.54,.082,.25],position:[0,.67,.22],rotation:[.09,0,0],material:accentMaterial},
   ];
   dorsalPlates.forEach((plate,index)=>{const armor=add(box,plate.material,plate.scale,plate.position,plate.rotation);armor.userData.crawlerPlateIndex=index;parts.crawlerArmor.push(armor);});
-  add(box,rubber,[.2,.035,.68],[0,.745,-.09]);
-  for(const z of [-.36,-.1,.16]){add(box,steel,[.14,.025,.018],[0,.77,z]);for(const x of [-.24,.24])add(sphere,brass,[.022,.018,.022],[x,.735,z]);}
-
-  // Armored hip housings and visible hydraulic rams make the legs feel functional.
+  add(box,rubber,[.22,.038,.74],[0,.745,-.09]);
+  for(const z of [-.38,-.1,.18]){
+    add(box,heatCore,[.15,.022,.038],[0,.768,z]);
+    add(box,steel,[.2,.018,.014],[0,.778,z+.024]);
+    for(const x of [-.25,.25])add(sphere,brass,[.026,.02,.026],[x,.735,z]);
+  }
+  // Dorsal aggression spines framing the rear carapace.
   for(const side of [-1,1]){
-    const frontPod=add(box,oxidized,[.12,.27,.33],[side*.49,.43,.24],[0,side*.035,side*.045]);
-    const rearPod=add(box,side<0?rust:accentMaterial,[.115,.25,.3],[side*.48,.42,-.36],[0,-side*.03,-side*.04]);
-    parts.crawlerArmor.push(frontPod,rearPod);
-    add(box,rubber,[.135,.12,.2],[side*.5,.285,-.08]);
-    const piston=add(cylinder,brass,[.033,.31,.033],[side*.515,.28,-.08],[Math.PI/2,0,0]);piston.userData.crawlerSide=side;parts.crawlerPistons.push(piston);
+    add(cone,steel,[.035,.16,.035],[side*.22,.79,-.36],[-.42,0,-side*.16]);
+    add(cone,warning,[.03,.13,.03],[side*.25,.76,-.14],[-.26,0,-side*.22]);
   }
 
-  // Wedge-shaped sensor head with one readable visor and protected optics.
-  parts.head=add(sphere,oxidized,[.48,.29,.4],[0,.42,.59],[-.06,0,0],"head");
-  add(box,darkMaterial,[.49,.13,.25],[0,.31,.67],[.08,0,0],"head");
-  add(box,rubber,[.39,.075,.045],[0,.435,.79],[-.04,0,0],"head");
-  for(const x of [-.13,0,.13]){const eye=add(sphere,redGlow,[.045,.048,.025],[x,.44,.822],[0,0,0],"head");parts.crawlerEyes.push(eye);}
-  add(box,brass,[.13,.055,.055],[0,.34,.81],[.08,0,0],"head");
+  // Armored hip housings, warning flank strips, and hydraulic rams.
   for(const side of [-1,1]){
-    add(box,warning,[.09,.1,.22],[side*.31,.38,.63],[0,0,side*.08],"head");
-    const feeler=add(cylinder,darkMaterial,[.018,.3,.018],[side*.18,.67,.66],[.66,0,side*.2],"head");feeler.userData.crawlerSide=side;parts.crawlerFeelers.push(feeler);
+    const frontPod=add(box,warning,[.13,.26,.34],[side*.5,.43,.24],[0,side*.04,side*.05]);
+    const rearPod=add(box,side<0?rust:oxidized,[.12,.25,.31],[side*.49,.42,-.36],[0,-side*.035,-side*.045]);
+    parts.crawlerArmor.push(frontPod,rearPod);
+    add(box,heatCore,[.018,.05,.24],[side*.566,.46,.24],[0,side*.04,0]);
+    add(box,rubber,[.14,.12,.2],[side*.5,.285,-.08]);
+    const piston=add(cylinder,brass,[.036,.32,.036],[side*.52,.28,-.08],[Math.PI/2,0,0]);piston.userData.crawlerSide=side;parts.crawlerPistons.push(piston);
+  }
 
-    // Twin powered mandibles: armored roots, black drill bodies, replaceable brass tips.
-    const jawRoot=add(box,side<0?rust:oxidized,[.085,.085,.265],[side*.17,.265,.9],[.025,side*.12,side*.065],"head");
-    const drill=add(cone,darkMaterial,[.105,.39,.105],[side*.12,.245,1.18],[Math.PI/2,0,side*.1],"head");
-    const tip=add(cone,brass,[.07,.12,.07],[side*.12,.245,1.42],[Math.PI/2,0,side*.1],"head");
+  // Sharper armored sensor head with bright 5-optic crimson visor and inner heat core.
+  parts.head=add(sphere,oxidized,[.5,.3,.42],[0,.42,.6],[-.08,0,0],"head");
+  add(box,darkMaterial,[.5,.135,.27],[0,.31,.68],[.08,0,0],"head");
+  add(box,rubber,[.43,.085,.05],[0,.435,.8],[-.04,0,0],"head");
+  for(const x of [-.16,-.08,0,.08,.16]){
+    const eye=add(sphere,opticRed,[x===0?.046:.036,x===0?.05:.038,.028],[x,.438,.832],[0,0,0],"head");
+    parts.crawlerEyes.push(eye);
+  }
+  // Glowing thermal mandible core between the twin drills
+  add(sphere,heatCore,[.085,.06,.06],[0,.29,.84],[0,0,0],"head");
+  add(box,brass,[.15,.05,.055],[0,.35,.82],[.08,0,0],"head");
+  for(const side of [-1,1]){
+    add(box,warning,[.1,.11,.24],[side*.32,.38,.63],[0,0,side*.09],"head");
+    const feeler=add(cylinder,steel,[.018,.34,.018],[side*.19,.69,.66],[.72,0,side*.24],"head");feeler.userData.crawlerSide=side;parts.crawlerFeelers.push(feeler);
+    add(sphere,opticRed,[.024,.024,.024],[side*.22,.82,.77],[0,0,0],"head");
+
+    // Bolder twin powered drill mandibles with tungsten steel & amber collars.
+    const jawRoot=add(box,side<0?rust:warning,[.095,.092,.28],[side*.175,.26,.91],[.025,side*.12,side*.065],"head");
+    const drill=add(cone,steel,[.12,.44,.12],[side*.12,.24,1.2],[Math.PI/2,0,side*.1],"head");
+    const tip=add(cone,heatCore,[.072,.14,.072],[side*.12,.24,1.46],[Math.PI/2,0,side*.1],"head");
     for(const jaw of [jawRoot,drill,tip]){jaw.userData.crawlerSide=side;parts.jaws.push(jaw);}
-    add(torus,brass,[.15,.15,.15],[side*.12,.245,1.0],[Math.PI/2,0,0],"head");
-    for(let toothIndex=0;toothIndex<3;toothIndex+=1){
-      const angle=toothIndex*Math.PI*.72+(side>0?Math.PI*.3:0),radius=.072,z=1.08+toothIndex*.115;
-      const tooth=add(box,toothIndex===1?steel:brass,[.018,.04,.038],[side*.12+Math.cos(angle)*radius,.245+Math.sin(angle)*radius,z],[0,0,angle],"head");
-      tooth.userData.crawlerSide=side;tooth.userData.drillPhase=angle;tooth.userData.drillRadius=radius;tooth.userData.drillCenterX=side*.12;tooth.userData.drillCenterY=.245;parts.crawlerDrills.push(tooth);
+    add(torus,brass,[.165,.165,.165],[side*.12,.24,1.0],[Math.PI/2,0,0],"head");
+    for(let toothIndex=0;toothIndex<4;toothIndex+=1){
+      const angle=toothIndex*Math.PI*.5+(side>0?Math.PI*.25:0),radius=.082,z=1.06+toothIndex*.1;
+      const tooth=add(box,toothIndex%2===0?brass:warning,[.022,.046,.042],[side*.12+Math.cos(angle)*radius,.24+Math.sin(angle)*radius,z],[0,0,angle],"head");
+      tooth.userData.crawlerSide=side;tooth.userData.drillPhase=angle;tooth.userData.drillRadius=radius;tooth.userData.drillCenterX=side*.12;tooth.userData.drillCenterY=.24;parts.crawlerDrills.push(tooth);
     }
   }
 
@@ -64,27 +83,27 @@ function buildModel(ctx){
 
   // Hidden reusable malfunction rig for stunned and death effects.
   const smokeOrigins=[[-.26,.55,-.28],[.22,.48,-.04],[-.08,.58,.22],[.28,.52,.32]];
-  smokeOrigins.forEach((origin,index)=>{const smokeMaterial=new THREE.MeshBasicMaterial({color:index%2?0x172126:0x0b1115,transparent:true,opacity:0,depthWrite:false});const puff=add(sphere,smokeMaterial,[.16,.12,.16],origin);puff.visible=false;puff.userData.crawlerDamageFx=true;puff.userData.fxPhase=index*.23;parts.crawlerSmoke.push(puff);});
+  smokeOrigins.forEach((origin,index)=>{const smokeMaterial=new THREE.MeshBasicMaterial({color:index%2?0x1f2428:0x0b0f12,transparent:true,opacity:0,depthWrite:false});const puff=add(sphere,smokeMaterial,[.16,.12,.16],origin);puff.visible=false;puff.userData.crawlerDamageFx=true;puff.userData.fxPhase=index*.23;parts.crawlerSmoke.push(puff);});
   const sparkOrigins=[[-.3,.58,-.08],[.31,.47,.18],[-.13,.66,.3],[.17,.62,-.35],[0,.5,.46],[.34,.34,-.18]];
-  sparkOrigins.forEach((origin,index)=>{const sparkMaterial=new THREE.MeshBasicMaterial({color:index%2?0x59c8ff:0xb7f4ff,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending});const spark=add(box,sparkMaterial,[.018,.11,.018],origin,[index*.7,0,index*1.1]);spark.visible=false;spark.userData.crawlerDamageFx=true;spark.userData.fxPhase=index*.71;parts.crawlerSparks.push(spark);});
+  sparkOrigins.forEach((origin,index)=>{const sparkMaterial=new THREE.MeshBasicMaterial({color:index%2?0xffa042:0xffea9a,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending});const spark=add(box,sparkMaterial,[.02,.12,.02],origin,[index*.7,0,index*1.1]);spark.visible=false;spark.userData.crawlerDamageFx=true;spark.userData.fxPhase=index*.71;parts.crawlerSparks.push(spark);});
 
-  // Six wide articulated legs with armored knees and ground-gripping feet.
-  const rows=[{z:.35,sweep:.15,reach:.76},{z:-.02,sweep:0,reach:.82},{z:-.39,sweep:-.15,reach:.75}];
+  // Six wide articulated legs with armored knees and ground-gripping claws.
+  const rows=[{z:.35,sweep:.16,reach:.78},{z:-.02,sweep:0,reach:.85},{z:-.39,sweep:-.16,reach:.77}];
   for(const side of [-1,1])rows.forEach((row,rowIndex)=>{
-    const hip=new THREE.Vector3(side*.4,.34,row.z),knee=new THREE.Vector3(side*.62,.2,row.z+row.sweep),ankle=new THREE.Vector3(side*row.reach,.055,row.z+row.sweep*1.75);
-    const upper=add(cylinder,steel,[1,1,1],[0,0,0]),joint=add(sphere,rowIndex===1?rust:brass,[.092,.085,.092],knee.toArray()),lower=add(cylinder,oxidized,[1,1,1],[0,0,0]);
-    const foot=add(capsule,rubber,[.19,.06,.22],[side*(row.reach+.065),.035,ankle.z+.04],[0,side*Math.PI/2,-row.sweep*.65]);
-    alignCrawlerSegment(upper,hip,knee,.058);alignCrawlerSegment(lower,knee,ankle,.05);
+    const hip=new THREE.Vector3(side*.4,.34,row.z),knee=new THREE.Vector3(side*.64,.22,row.z+row.sweep),ankle=new THREE.Vector3(side*row.reach,.055,row.z+row.sweep*1.75);
+    const upper=add(cylinder,steel,[1,1,1],[0,0,0]),joint=add(sphere,rowIndex===1?warning:brass,[.1,.092,.1],knee.toArray()),lower=add(cylinder,oxidized,[1,1,1],[0,0,0]);
+    const foot=add(capsule,rubber,[.2,.065,.23],[side*(row.reach+.068),.035,ankle.z+.04],[0,side*Math.PI/2,-row.sweep*.65]);
+    alignCrawlerSegment(upper,hip,knee,.062);alignCrawlerSegment(lower,knee,ankle,.054);
     for(const segment of [upper,lower]){segment.userData.basePosition.copy(segment.position);segment.userData.baseRotation.copy(segment.rotation);segment.userData.baseScale.copy(segment.scale);}
     parts.crawlerLegSets.push({side,rowIndex,upper,joint,lower,foot,hip:hip.clone(),knee:knee.clone(),ankle:ankle.clone()});parts.legs.push(upper,joint,lower,foot);
   });
 
-  // Rear excavation drive, exhausts and a small status lamp.
-  add(box,darkMaterial,[.38,.25,.22],[0,.39,-.68]);
-  add(torus,rust,[.24,.24,.24],[0,.4,-.82],[Math.PI/2,0,0]);
-  add(sphere,steel,[.14,.14,.08],[0,.4,-.845]);
-  for(const side of [-1,1]){add(cylinder,darkMaterial,[.055,.25,.055],[side*.28,.69,-.48],[0,0,-side*.07]);add(torus,glowMaterial,[.07,.07,.07],[side*.28,.815,-.495],[Math.PI/2,0,0]);}
-  add(box,glowMaterial,[.09,.025,.04],[0,.285,-.805]);
+  // Rear excavation turbine reactor core, dual exhaust stacks, and status lamp.
+  add(box,darkMaterial,[.42,.27,.24],[0,.39,-.69]);
+  add(torus,warning,[.26,.26,.26],[0,.4,-.83],[Math.PI/2,0,0]);
+  add(sphere,heatCore,[.15,.15,.09],[0,.4,-.855]);
+  for(const side of [-1,1]){add(cylinder,steel,[.06,.28,.06],[side*.28,.71,-.48],[0,0,-side*.08]);add(torus,heatCore,[.074,.074,.074],[side*.28,.85,-.495],[Math.PI/2,0,0]);}
+  add(box,opticRed,[.12,.03,.04],[0,.275,-.82]);
 }
 const motor={filterType:"lowpass",filterFrequency:620,q:1.35,vibratoRate:8.2,vibratoDepth:5.5};
 const strainedMotor={filterType:"lowpass",filterFrequency:880,q:1.6,vibratoRate:13,vibratoDepth:11,vibratoWave:"triangle"};
