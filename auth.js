@@ -11,10 +11,15 @@ const logoutButton = document.querySelector("#logout-button");
 const manageUsersButton = document.querySelector("#manage-users-button");
 const leaderboardList = document.querySelector("#leaderboard-list");
 const leaderboardRefresh = document.querySelector("#leaderboard-refresh");
+const leaderboardNote = document.querySelector("#leaderboard-note");
+const guestPlayButton = document.querySelector("#guest-play-button");
+const completeOverlay = document.querySelector("#complete");
+const resultSigninButton = document.querySelector("#result-signin-button");
 
 const authState = {
   ready: false,
   user: null,
+  isGuest: false,
 };
 
 const VALID_ROLES = new Set(["player", "admin", "owner"]);
@@ -84,9 +89,14 @@ function showMenuForUser(user) {
   const role = VALID_ROLES.has(String(user?.role).toLowerCase()) ? String(user.role).toLowerCase() : "player";
   const safeUser = { ...user, role };
   authState.user = safeUser;
+  authState.isGuest = false;
   authState.ready = true;
   menuUsername.textContent = safeUser.username;
   menuRole.textContent = role.toUpperCase();
+  menuRole.classList.remove("guest-role-badge");
+  logoutButton.textContent = "LOG OUT";
+  logoutButton.classList.remove("guest-signin-button");
+  if (leaderboardNote) leaderboardNote.textContent = "TOP 100 // SCROLL TO REVIEW";
   applyRole(role);
   scheduleSessionExpiry(safeUser.sessionExpiresAt);
   authGate.classList.add("hidden");
@@ -95,12 +105,38 @@ function showMenuForUser(user) {
   window.dispatchEvent(new CustomEvent("neon-auth-changed", { detail: safeUser }));
 }
 
+function enterGuestMode() {
+  window.clearTimeout(sessionExpiryTimer);
+  sessionExpiryTimer = 0;
+  authState.user = null;
+  authState.isGuest = true;
+  authState.ready = true;
+  menuUsername.textContent = "GUEST";
+  menuRole.textContent = "UNRANKED";
+  menuRole.classList.add("guest-role-badge");
+  logoutButton.textContent = "SIGN IN / REGISTER";
+  logoutButton.classList.add("guest-signin-button");
+  if (leaderboardNote) leaderboardNote.textContent = "GUEST MODE // SIGN IN TO SAVE SCORES";
+  applyRole("player");
+  authGate.classList.add("hidden");
+  completeOverlay?.classList.add("hidden");
+  menu.classList.remove("hidden");
+  loadLeaderboard();
+  window.dispatchEvent(new CustomEvent("neon-auth-changed", { detail: null }));
+}
+
 function showAuthGate(message = "") {
   window.clearTimeout(sessionExpiryTimer);
   sessionExpiryTimer = 0;
   authState.user = null;
+  authState.isGuest = false;
   authState.ready = true;
+  menuRole.classList.remove("guest-role-badge");
+  logoutButton.textContent = "LOG OUT";
+  logoutButton.classList.remove("guest-signin-button");
+  if (leaderboardNote) leaderboardNote.textContent = "TOP 100 // SCROLL TO REVIEW";
   applyRole("player");
+  completeOverlay?.classList.add("hidden");
   menu.classList.add("hidden");
   authGate.classList.remove("hidden");
   selectAuthTab("login");
@@ -318,6 +354,10 @@ registerForm.addEventListener("submit", async (event) => {
 });
 
 logoutButton.addEventListener("click", async () => {
+  if (authState.isGuest) {
+    showAuthGate("SIGN IN OR REGISTER TO SAVE YOUR SCORES.");
+    return;
+  }
   logoutButton.disabled = true;
   try {
     await apiRequest("/api/logout", { method: "POST" });
@@ -327,6 +367,11 @@ logoutButton.addEventListener("click", async () => {
     logoutButton.disabled = false;
     showAuthGate("SESSION CLOSED.");
   }
+});
+
+guestPlayButton?.addEventListener("click", enterGuestMode);
+resultSigninButton?.addEventListener("click", () => {
+  showAuthGate("SIGN IN OR REGISTER TO SAVE YOUR SCORES.");
 });
 
 leaderboardRefresh.addEventListener("click", loadLeaderboard);

@@ -155,6 +155,14 @@
             <button type="submit"><span>REGISTER</span><span aria-hidden="true">+</span></button>
           </form>
           <p id="auth-message" class="auth-message" role="status" aria-live="polite"></p>
+          <div class="auth-guest-section">
+            <div class="auth-guest-divider" aria-hidden="true"><span>OR</span></div>
+            <button id="guest-play-button" class="guest-play-button" type="button">
+              <span>PLAY AS GUEST</span>
+              <span aria-hidden="true">→</span>
+            </button>
+            <p class="auth-guest-note">Jump straight into Wave 1. Sign in anytime to save scores to the leaderboard.</p>
+          </div>
         </div>
       </section>
     </main>
@@ -303,7 +311,7 @@
             <ol id="leaderboard-list" class="leaderboard-list" aria-live="polite">
               <li class="leaderboard-loading">CONNECTING TO OUTPOST NETWORK...</li>
             </ol>
-            <p class="leaderboard-note">TOP 100 // SCROLL TO REVIEW</p>
+            <p id="leaderboard-note" class="leaderboard-note">TOP 100 // SCROLL TO REVIEW</p>
           </aside>
         </div>
       </section>
@@ -328,7 +336,9 @@
         <p id="result-label" class="eyebrow">MISSION COMPLETE</p>
         <h2 id="result-title">OUTPOST<br /><span>RESTORED</span></h2>
         <p id="result-copy">You survived all 50 waves.</p>
+        <p id="result-guest-note" class="result-guest-note hidden">Playing as Guest — scores are not saved to the leaderboard.</p>
         <button id="again-button" type="button">PLAY AGAIN <span class="arrow">&#8635;</span></button>
+        <button id="result-signin-button" class="result-signin-button hidden" type="button">SIGN IN TO SAVE SCORES</button>
       </section>
     </div>
 

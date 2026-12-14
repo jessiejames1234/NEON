@@ -4733,6 +4733,9 @@ function finishGame(won) {
   resultCopyEl.textContent = won
     ? `You survived all 50 waves with ${runPoints.toLocaleString()} points.`
     : `You reached wave ${currentWave} with ${runPoints.toLocaleString()} points. Recalibrate and try again.`;
+  const isGuestRun = !window.neonAuth?.user;
+  document.querySelector("#result-guest-note")?.classList.toggle("hidden", !isGuestRun);
+  document.querySelector("#result-signin-button")?.classList.toggle("hidden", !isGuestRun);
   submitRunScore();
   if(!won){
     firingHeld=false;keys.clear();reloading=false;reloadHand.visible=false;
