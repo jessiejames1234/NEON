@@ -244,6 +244,20 @@
         <button id="settings-button" class="settings-button" type="button" aria-pressed="false">
           <span>SETTINGS</span><small>AUDIO / VIDEO / NETWORK</small>
         </button>
+        <div class="coop-panel" aria-label="Co-op multiplayer">
+          <div class="coop-heading"><span>CO-OP SQUAD (FREE P2P)</span><strong id="coop-count">1 / 4</strong></div>
+          <div class="coop-actions">
+            <button id="coop-host-button" type="button">HOST ROOM</button>
+            <input id="coop-code-input" type="text" maxlength="9" placeholder="CODE (e.g. ABCD)" autocomplete="off" />
+            <button id="coop-join-button" type="button">JOIN</button>
+          </div>
+          <div id="coop-active-bar" class="coop-active-bar hidden">
+            <span>ROOM <strong id="coop-room-code">NEON-----</strong></span>
+            <button id="coop-copy-button" type="button">COPY</button>
+            <button id="coop-leave-button" type="button">LEAVE</button>
+          </div>
+          <p id="coop-status" class="coop-status">SOLO MODE — HOST OR JOIN TO FIGHT TOGETHER</p>
+        </div>
         <div class="menu-run-info">
           <span>MISSION</span><strong>NEON OUTPOST</strong>
           <span>THREAT</span><strong>50 WAVES</strong>

@@ -1217,3 +1217,21 @@ body:not(.play-mode) .squad-panel { display:none !important; }
   from { opacity: 0; transform: translate(-50%, 14px) scale(.97); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
+
+.coop-panel { margin-top: 12px; padding: 10px 12px; border: 1px solid rgba(67, 244, 208, .26); background: rgba(6, 18, 28, .72); display: grid; gap: 8px; }
+.coop-heading { display: flex; justify-content: space-between; align-items: center; }
+.coop-heading span { color: #79b8b4; font: 800 8px Inter, sans-serif; letter-spacing: .16em; }
+.coop-heading strong { color: #43f4d0; font: 800 10px Inter, sans-serif; letter-spacing: .12em; }
+.coop-actions { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; }
+.coop-actions button, .coop-active-bar button { width: auto; min-height: 32px; padding: 0 11px; clip-path: none; font: 800 9px Inter, sans-serif; letter-spacing: .12em; border: 1px solid rgba(67, 244, 208, .42); color: #dffcf8; background: rgba(67, 244, 208, .1); }
+.coop-actions button:hover, .coop-active-bar button:hover { transform: none; color: #041215; background: #43f4d0; }
+.coop-actions input { min-width: 0; height: 32px; padding: 0 8px; border: 1px solid rgba(129, 204, 208, .28); background: #05111a; color: #eef8f7; font: 700 10px Inter, sans-serif; letter-spacing: .1em; text-transform: uppercase; outline: 0; }
+.coop-actions input:focus { border-color: #43f4d0; }
+.coop-active-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: rgba(67, 244, 208, .08); border: 1px solid rgba(67, 244, 208, .3); }
+.coop-active-bar span { flex: 1; color: #9ad1cf; font: 700 9px Inter, sans-serif; letter-spacing: .12em; }
+.coop-active-bar strong { color: #ffd76a; font: 900 12px monospace; letter-spacing: .1em; }
+.coop-active-bar #coop-leave-button { border-color: rgba(255, 93, 115, .55); color: #ff8b9a; background: rgba(255, 48, 72, .12); }
+.coop-active-bar #coop-leave-button:hover { color: #fff; background: #d91f3d; }
+.coop-status { margin: 0; color: #83a8ad; font: 700 8px Inter, sans-serif; letter-spacing: .1em; }
+.coop-status.ok { color: #69e88d; }
+.coop-status.error { color: #ff6b7e; }

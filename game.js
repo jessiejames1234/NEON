@@ -11,6 +11,7 @@ import {
 import {createAbilityVisual,advanceAbilityVisual,disposeAbilityVisual,indicatorColor} from "./enemy/ability-visuals.js";
 import {applyEnemyPose,applyEnemyDeathPose,applyCrawlerMalfunctionEffects,setEnemyEffectQuality} from "./enemy/animation-runtime.js";
 import {applyEnemySkillPose,captureEnemySkillPose,getScrapBurrowGroundPosition,getScrapBurrowPhase,setEnemySkillEffectQuality} from "./enemy/skill-presentation.js";
+import {createCoopClient} from "./coop.js";
 
 const PLAYER = Object.freeze({ eyeHeight: 1.7, radius: 0.36, walk: 5.6, sprint: 9, jump: 7.2, maxHealth: 100 });
 const ARENA_HALF = 23.5;
@@ -3506,6 +3507,14 @@ function shoot() {
       ? hit.point.clone()
       : raycaster.ray.origin.clone().addScaledVector(raycaster.ray.direction, raycaster.far);
     createTracer(_tracerStart, tracerEnd, weapon);
+    if (coop?.isActive()) {
+      coop.broadcast({
+        type: "shot",
+        sx: +_tracerStart.x.toFixed(2), sy: +_tracerStart.y.toFixed(2), sz: +_tracerStart.z.toFixed(2),
+        ex: +tracerEnd.x.toFixed(2), ey: +tracerEnd.y.toFixed(2), ez: +tracerEnd.z.toFixed(2),
+        weaponId: weapon.id,
+      });
+    }
     if (hit) {
       createImpact(hit.point, weapon);
       if (hit.object.userData.enemy) damageEnemy(hit.object.userData.enemy, weapon.damage, hit.object.name, true);
@@ -3915,10 +3924,12 @@ function spawnEnemy(typeId, elite = false) {
     enemyHitMeshes.push(child);
   });
   addHostileTracking(enemy);
+  if (!enemy.netId) enemy.netId = nextEnemyNetId++;
   enemies.push(enemy);
   playEnemySound(enemy, "spawn");
   updateEnemyCount();
   queueEnemyIntroIfNew(enemy);
+  return enemy;
 }
 
 function livingHostiles() {
@@ -4893,6 +4904,7 @@ function beginWave(waveNumber) {
 }
 
 function updateSpawning(delta) {
+  if (coop?.isClient()) return;
   if (!waveActive || spawnQueue.length === 0) return;
   spawnCooldown -= delta;
   // Graphics quality never changes wave difficulty or active-enemy pacing.
@@ -6257,6 +6269,17 @@ function updateProjectiles(delta) {
 
 function damageEnemy(enemy, amount, hitPart,playerShot=false) {
   if (!enemy?.alive||isScrapCrawlerUnderground(enemy)) return;
+  if (coop?.isClient() && playerShot && enemy.netId) {
+    // Forward hit to the Host so every player damages the same enemy.
+    enemy.bodyMaterial.emissiveIntensity = 1.4;
+    window.setTimeout(() => { if (enemy.alive) enemy.bodyMaterial.emissiveIntensity = .12; }, 70);
+    if (!enemy.hurtSoundAt || performance.now() > enemy.hurtSoundAt) {
+      playEnemySound(enemy, "hurt");
+      enemy.hurtSoundAt = performance.now() + 120;
+    }
+    coop.broadcast({ type: "enemy-hit", netId: enemy.netId, damage: amount, hitPart: hitPart || "body" });
+    return;
+  }
   let actualDamage = amount;
   if(oneHitMode&&playerShot)actualDamage=Math.max(enemy.health,enemy.maxHealth);
   else{
@@ -6801,7 +6824,13 @@ function showGameplayUI() {
   clock.getDelta();
   if (currentWave === 0 && !waveActive && !introActive && !introCompletedThisRun) {
     clearTimeout(nextWaveTimer);
-    startIntroCinematic();
+    if (coop?.isClient()) {
+      // Client joins the Host's active wave directly (skip waiting for a separate Wave 1 spawn)
+      introCompletedThisRun = true;
+      statusEl.textContent = "CO-OP CONNECTED — SYNCING WITH HOST";
+    } else {
+      startIntroCinematic();
+    }
   }
 }
 
@@ -7774,6 +7803,338 @@ function updatePlayerCharacter(delta, elapsed) {
   playerLeftArm.rotation.z = 0.08;
 }
 
+// --- PeerJS Co-op Multiplayer Integration ($0 P2P, host-authoritative enemies) ---
+let nextEnemyNetId = 1;
+const remotePlayers = new Map(); // peerId -> { group, leftLeg, rightLeg, rightArm, gunAccent, targetPos, targetYaw, targetPitch, walking, airborne, walkPhase, name }
+const remoteEnemies = new Map(); // netId -> enemy
+const _coopTeamColors = [0x43f4d0, 0x55b8ff, 0xffd76a, 0xc47dff];
+const _coopTempStart = new THREE.Vector3();
+const _coopTempEnd = new THREE.Vector3();
+let _coopLastPlayerSend = 0;
+let _coopLastEnemySend = 0;
+
+const coopCountEl = document.querySelector("#coop-count");
+const coopHostBtn = document.querySelector("#coop-host-button");
+const coopJoinBtn = document.querySelector("#coop-join-button");
+const coopCodeInput = document.querySelector("#coop-code-input");
+const coopActiveBar = document.querySelector("#coop-active-bar");
+const coopRoomCodeEl = document.querySelector("#coop-room-code");
+const coopCopyBtn = document.querySelector("#coop-copy-button");
+const coopLeaveBtn = document.querySelector("#coop-leave-button");
+const coopStatusEl = document.querySelector("#coop-status");
+
+function createNameplateSprite(name, hexColor = "#43f4d0") {
+  const c = document.createElement("canvas");
+  c.width = 256; c.height = 64;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "rgba(6, 16, 26, 0.85)";
+  ctx.fillRect(10, 12, 236, 40);
+  ctx.strokeStyle = hexColor;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 12, 236, 40);
+  ctx.fillStyle = "#eef8f7";
+  ctx.font = "800 22px monospace";
+  ctx.textAlign = "center";
+  ctx.fillText(String(name || "MATE").slice(0, 14).toUpperCase(), 128, 39);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.5, .38, 1);
+  sprite.position.set(0, 2.08, 0);
+  return sprite;
+}
+
+function createRemotePlayerAvatar(id, name = "TEAMMATE") {
+  const colorIdx = remotePlayers.size % _coopTeamColors.length;
+  const accentHex = _coopTeamColors[colorIdx];
+  const accentStr = `#${accentHex.toString(16).padStart(6, "0")}`;
+  const group = new THREE.Group();
+  const accentMat = new THREE.MeshBasicMaterial({ color: accentHex });
+  const gunAccent = new THREE.MeshBasicMaterial({ color: accentHex });
+
+  _addCharPart(group, .42, .14, .26, _pArmorMat, 0, .92, 0);
+  const mkLeg = (side) => {
+    const hip = new THREE.Group();
+    hip.position.set(side * .135, .86, 0);
+    group.add(hip);
+    _addCharPart(hip, .165, .42, .175, _pSuitMat, 0, -.21, 0);
+    _addCharPart(hip, .16, .36, .16, _pArmorMat, 0, -.58, 0);
+    _addCharPart(hip, .16, .11, .28, _pRubberMat, 0, -.8, -.04);
+    return hip;
+  };
+  const leftLeg = mkLeg(-1);
+  const rightLeg = mkLeg(1);
+
+  _addCharPart(group, .44, .52, .28, _pArmorMat, 0, 1.24, 0);
+  _addCharPart(group, .16, .045, .03, accentMat, 0, 1.36, -.16);
+  _addCharPart(group, .34, .42, .18, _pArmorMat, 0, 1.3, .19);
+  for (const side of [-1, 1]) _addCharPart(group, .06, .18, .05, accentMat, side * .09, 1.29, .32);
+
+  // Helmet + visor
+  _addCharPart(group, .25, .26, .27, _pArmorMat, 0, 1.67, 0);
+  _addCharPart(group, .22, .095, .055, accentMat, 0, 1.68, -.132);
+
+  // Right arm with weapon pointing forward (-Z)
+  const rightArm = new THREE.Group();
+  rightArm.position.set(.29, 1.44, 0);
+  rightArm.rotation.x = Math.PI / 2;
+  _addCharPart(rightArm, .12, .52, .12, _pSuitMat, 0, -.26, 0);
+  const gunM = new THREE.Group();
+  gunM.position.set(0, -.54, -.12);
+  gunM.rotation.set(-Math.PI / 2, 0, 0);
+  _addCharPart(gunM, .085, .115, .58, _pRubberMat, 0, 0, -.2);
+  _addCharPart(gunM, .062, .072, .44, _pTrimMat, 0, .025, -.46);
+  _addCharPart(gunM, .072, .028, .38, gunAccent, 0, .068, -.32);
+  rightArm.add(gunM);
+  group.add(rightArm);
+
+  const leftArm = _addCharPart(group, .12, .5, .12, _pSuitMat, -.29, 1.2, 0);
+  const tag = createNameplateSprite(name, accentStr);
+  group.add(tag);
+
+  scene.add(group);
+  const avatar = {
+    id, name, group, leftLeg, rightLeg, rightArm, leftArm, gunAccent, tag,
+    targetPos: new THREE.Vector3(0, 0, 14),
+    targetYaw: 0,
+    targetPitch: 0,
+    walking: false,
+    airborne: false,
+    walkPhase: 0,
+  };
+  remotePlayers.set(id, avatar);
+  return avatar;
+}
+
+function removeRemotePlayer(id) {
+  const avatar = remotePlayers.get(id);
+  if (!avatar) return;
+  scene.remove(avatar.group);
+  avatar.tag?.material?.map?.dispose();
+  avatar.tag?.material?.dispose();
+  remotePlayers.delete(id);
+}
+
+function clearRemoteEnemies() {
+  for (const enemy of remoteEnemies.values()) {
+    const idx = enemies.indexOf(enemy);
+    if (idx >= 0) enemies.splice(idx, 1);
+    removeEnemyFromHitMeshes(enemy);
+    hideHostileTracking(enemy);
+    scene.remove(enemy.group);
+    disposeEnemyResources(enemy);
+  }
+  remoteEnemies.clear();
+  updateEnemyCount();
+}
+
+function updateCoopUI(text, tone, state) {
+  if (coopStatusEl) {
+    coopStatusEl.textContent = text;
+    coopStatusEl.className = `coop-status${tone === "ok" ? " ok" : tone === "error" ? " error" : ""}`;
+  }
+  if (coopCountEl) coopCountEl.textContent = `${state?.playerCount || 1} / 4`;
+  const active = state?.mode && state.mode !== "solo";
+  coopActiveBar?.classList.toggle("hidden", !active);
+  if (coopRoomCodeEl && active) coopRoomCodeEl.textContent = `NEON-${state.code}`;
+}
+
+function handleCoopMessage(msg) {
+  if (!msg) return;
+  if (msg.type === "player-state" && msg.id && msg.id !== coop.state.localId) {
+    let avatar = remotePlayers.get(msg.id);
+    if (!avatar) avatar = createRemotePlayerAvatar(msg.id, msg.name || "TEAMMATE");
+    avatar.targetPos.set(msg.x || 0, msg.y || 0, msg.z || 0);
+    avatar.targetYaw = msg.yaw || 0;
+    avatar.targetPitch = msg.pitch || 0;
+    avatar.walking = Boolean(msg.walking);
+    avatar.airborne = Boolean(msg.airborne);
+    if (msg.weaponColor) avatar.gunAccent.color.setHex(msg.weaponColor);
+    return;
+  }
+  if (msg.type === "shot" && msg.id !== coop.state.localId) {
+    _coopTempStart.set(msg.sx || 0, msg.sy || 0, msg.sz || 0);
+    _coopTempEnd.set(msg.ex || 0, msg.ey || 0, msg.ez || 0);
+    const w = msg.weaponId === "pulse-rifle"
+      ? PRIMARY_WEAPON
+      : SLOT_WEAPONS.find((entry) => entry.id === msg.weaponId) || PRIMARY_WEAPON;
+    createTracer(_coopTempStart, _coopTempEnd, w);
+    return;
+  }
+  if (msg.type === "enemy-hit" && coop.isHost()) {
+    const enemy = enemies.find((e) => e.netId === msg.netId && e.alive && !e.tamed);
+    if (enemy) damageEnemy(enemy, Math.min(300, Math.max(1, Number(msg.damage) || 25)), msg.hitPart || "body", true);
+    return;
+  }
+  if (msg.type === "enemy-snapshot" && coop.isClient()) {
+    if (typeof msg.wave === "number" && msg.wave !== currentWave) {
+      currentWave = msg.wave;
+      scoreEl.textContent = String(currentWave);
+      statusEl.textContent = `CO-OP WAVE ${currentWave}`;
+    }
+    waveActive = Boolean(msg.active);
+    const seen = new Set();
+    const list = Array.isArray(msg.enemies) ? msg.enemies : [];
+    for (const snap of list) {
+      seen.add(snap.netId);
+      let enemy = remoteEnemies.get(snap.netId);
+      if (!enemy) {
+        enemy = spawnEnemy(snap.typeId, Boolean(snap.elite));
+        if (!enemy) continue;
+        enemy.netId = snap.netId;
+        enemy.isRemote = true;
+        enemy.targetPos = new THREE.Vector3(snap.x, snap.y, snap.z);
+        enemy.targetRy = snap.ry || 0;
+        remoteEnemies.set(snap.netId, enemy);
+      }
+      enemy.health = snap.hp;
+      enemy.maxHealth = snap.maxHp;
+      enemy.targetPos.set(snap.x, snap.y, snap.z);
+      enemy.targetRy = snap.ry || 0;
+    }
+    for (const [netId, enemy] of remoteEnemies.entries()) {
+      if (!seen.has(netId)) {
+        remoteEnemies.delete(netId);
+        const idx = enemies.indexOf(enemy);
+        if (idx >= 0) enemies.splice(idx, 1);
+        removeEnemyFromHitMeshes(enemy);
+        hideHostileTracking(enemy);
+        scene.remove(enemy.group);
+        disposeEnemyResources(enemy);
+      }
+    }
+    updateEnemyCount();
+  }
+}
+
+const coop = createCoopClient({
+  onStatus: updateCoopUI,
+  onMessage: handleCoopMessage,
+  onPeerLeft: (id) => removeRemotePlayer(id),
+  onRosterChange: (list) => {
+    if (coopCountEl) coopCountEl.textContent = `${Math.max(1, list.length)} / 4`;
+  },
+});
+
+function localPlayerDisplayName() {
+  return window.neonAuth?.user?.username || "GUEST";
+}
+
+coopHostBtn?.addEventListener("click", async () => {
+  coopHostBtn.disabled = true;
+  try {
+    await coop.hostRoom(localPlayerDisplayName());
+  } catch (err) {
+    updateCoopUI(err.message || "Could not host room.", "error", coop.state);
+  } finally {
+    coopHostBtn.disabled = false;
+  }
+});
+
+coopJoinBtn?.addEventListener("click", async () => {
+  const code = coopCodeInput?.value.trim() || "";
+  if (!code) {
+    updateCoopUI("Enter a room code first (e.g. ABCD).", "error", coop.state);
+    return;
+  }
+  coopJoinBtn.disabled = true;
+  try {
+    await coop.joinRoom(code, localPlayerDisplayName());
+  } catch (err) {
+    updateCoopUI(err.message || "Could not join room.", "error", coop.state);
+  } finally {
+    coopJoinBtn.disabled = false;
+  }
+});
+
+coopCopyBtn?.addEventListener("click", () => {
+  if (!coop.state.code) return;
+  navigator.clipboard?.writeText(`NEON-${coop.state.code}`).then(() => {
+    updateCoopUI(`Copied room code NEON-${coop.state.code}!`, "ok", coop.state);
+  }).catch(() => {});
+});
+
+coopLeaveBtn?.addEventListener("click", () => {
+  for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
+  clearRemoteEnemies();
+  coop.leave("Returned to Solo mode.");
+});
+
+function updateCoop(delta, elapsed) {
+  // Smoothly interpolate all remote teammates
+  for (const avatar of remotePlayers.values()) {
+    avatar.group.position.lerp(avatar.targetPos, Math.min(1, delta * 12));
+    avatar.group.rotation.y = avatar.targetYaw;
+    avatar.rightArm.rotation.x = Math.PI / 2 + avatar.targetPitch * 0.65;
+    if (avatar.walking && !avatar.airborne) {
+      avatar.walkPhase += delta * 10;
+      const s = Math.sin(avatar.walkPhase) * 0.52;
+      avatar.leftLeg.rotation.x = s;
+      avatar.rightLeg.rotation.x = -s;
+      avatar.leftArm.rotation.x = -s * 0.45;
+    } else {
+      avatar.leftLeg.rotation.x = THREE.MathUtils.damp(avatar.leftLeg.rotation.x, 0, 10, delta);
+      avatar.rightLeg.rotation.x = THREE.MathUtils.damp(avatar.rightLeg.rotation.x, 0, 10, delta);
+      avatar.leftArm.rotation.x = THREE.MathUtils.damp(avatar.leftArm.rotation.x, 0, 10, delta);
+    }
+  }
+
+  // Smoothly interpolate remote enemies for Clients
+  if (coop.isClient()) {
+    for (const enemy of remoteEnemies.values()) {
+      enemy.group.position.lerp(enemy.targetPos, Math.min(1, delta * 12));
+      enemy.group.rotation.y = enemy.targetRy;
+    }
+  }
+
+  if (!coop.isActive()) return;
+
+  const now = performance.now();
+  // Broadcast local player state (~15 Hz)
+  if (now - _coopLastPlayerSend >= 66) {
+    _coopLastPlayerSend = now;
+    const moving = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD");
+    const feetY = noClipMode ? camera.position.y - PLAYER.eyeHeight : Math.max(0, camera.position.y - PLAYER.eyeHeight);
+    camera.getWorldDirection(_tpForward);
+    _tpForward.y = 0;
+    const yaw = _tpForward.lengthSq() > 1e-5 ? Math.atan2(-_tpForward.x, -_tpForward.z) : 0;
+    coop.broadcast({
+      type: "player-state",
+      name: localPlayerDisplayName(),
+      x: +camera.position.x.toFixed(2),
+      y: +feetY.toFixed(2),
+      z: +camera.position.z.toFixed(2),
+      yaw: +yaw.toFixed(3),
+      pitch: +camera.rotation.x.toFixed(3),
+      weaponColor: activeWeapon().color,
+      walking: moving,
+      airborne: !canJump && !noClipMode,
+    });
+  }
+
+  // Host broadcasts authoritative enemy snapshot (~12 Hz)
+  if (coop.isHost() && now - _coopLastEnemySend >= 85) {
+    _coopLastEnemySend = now;
+    const snapshot = [];
+    for (const enemy of enemies) {
+      if (!enemy.alive || enemy.tamed || !enemy.netId) continue;
+      snapshot.push({
+        netId: enemy.netId,
+        typeId: enemy.typeId,
+        elite: Boolean(enemy.elite),
+        x: +enemy.group.position.x.toFixed(2),
+        y: +enemy.group.position.y.toFixed(2),
+        z: +enemy.group.position.z.toFixed(2),
+        ry: +enemy.group.rotation.y.toFixed(3),
+        hp: Math.ceil(enemy.health),
+        maxHp: enemy.maxHealth,
+      });
+    }
+    coop.broadcast({ type: "enemy-snapshot", wave: currentWave, active: waveActive, enemies: snapshot });
+  }
+}
+
 function animate() {
   if (document.hidden) { clock.getDelta(); return; }
   renderFrame+=1;
@@ -7795,7 +8156,7 @@ function animate() {
     updatePlayerRegeneration(delta,elapsed);
     updateSpawning(delta);
     updateEnemies(delta, elapsed);
-    expireCapturableEnemies();
+    if (!coop?.isClient()) expireCapturableEnemies();
     updateProjectiles(delta);
     updateAbilityEffects(delta);
     updateNanoCells(delta,elapsed);
@@ -7819,6 +8180,7 @@ function animate() {
   updateCarryTutorial(elapsed);
   updateWeapon(delta, elapsed);
   updatePlayerCharacter(delta, elapsed);
+  updateCoop(delta, elapsed);
   updatePlayerDeathAnimation();
   updateMobileWorldUI(elapsed);
   updateAmmoWarning();
