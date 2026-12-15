@@ -6825,8 +6825,9 @@ function showGameplayUI() {
   if (currentWave === 0 && !waveActive && !introActive && !introCompletedThisRun) {
     clearTimeout(nextWaveTimer);
     if (coop?.isClient()) {
-      // Client joins the Host's active wave directly (skip waiting for a separate Wave 1 spawn)
+      // Client joins slightly to the side of Host so both players immediately see each other!
       introCompletedThisRun = true;
+      camera.position.set(2.2, PLAYER.eyeHeight, 18);
       statusEl.textContent = "CO-OP CONNECTED — SYNCING WITH HOST";
     } else {
       startIntroCinematic();
@@ -8101,6 +8102,7 @@ function updateCoop(delta, elapsed) {
     const yaw = _tpForward.lengthSq() > 1e-5 ? Math.atan2(-_tpForward.x, -_tpForward.z) : 0;
     coop.broadcast({
       type: "player-state",
+      id: coop.state.localId,
       name: localPlayerDisplayName(),
       x: +camera.position.x.toFixed(2),
       y: +feetY.toFixed(2),

@@ -66,13 +66,16 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
   }
 
   function broadcast(payload, excludeId = "") {
+    const stamped = payload && typeof payload === "object" && !payload.id && state.localId
+      ? { ...payload, id: state.localId }
+      : payload;
     if (state.mode === "host") {
       for (const [peerId, conn] of clientConns.entries()) {
         if (peerId === excludeId || !conn?.open) continue;
-        try { conn.send(payload); } catch { /* ignore dropped frame */ }
+        try { conn.send(stamped); } catch { /* ignore dropped frame */ }
       }
     } else if (state.mode === "client" && hostConn?.open) {
-      try { hostConn.send(payload); } catch { /* ignore dropped frame */ }
+      try { hostConn.send(stamped); } catch { /* ignore dropped frame */ }
     }
   }
 
