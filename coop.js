@@ -125,6 +125,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
           });
         } catch { /* ignore */ }
         broadcast({ type: "roster", roster: Array.from(roster.values()) }, conn.peer);
+        onMessage?.({ type: "peer-joined", id: conn.peer, name: safeName });
         return;
       }
       // Relay player states & shot VFX to other clients

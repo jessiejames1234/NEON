@@ -7963,6 +7963,12 @@ function handleCoopMessage(msg) {
     createTracer(_coopTempStart, _coopTempEnd, w);
     return;
   }
+  if (msg.type === "peer-joined" && coop.isHost()) {
+    // Immediately sync the ongoing wave & enemies to a late-joining player!
+    _coopLastEnemySend = 0;
+    _coopLastPlayerSend = 0;
+    return;
+  }
   if (msg.type === "enemy-hit" && coop.isHost()) {
     const enemy = enemies.find((e) => e.netId === msg.netId && e.alive && !e.tamed);
     if (enemy) damageEnemy(enemy, Math.min(300, Math.max(1, Number(msg.damage) || 25)), msg.hitPart || "body", true);
@@ -8152,9 +8158,11 @@ function animate() {
       }
     }
   }
-  if (gameplayActive() && !missionComplete && !gameOver && !introActive) {
-    if (firingHeld && !enemyIntroActive) shoot();
-    if (!enemyIntroActive) movePlayer(delta);
+  const inCoopWorld = coop?.isActive() && currentWave > 0;
+  const worldRunning = (gameplayActive() || inCoopWorld) && !missionComplete && !gameOver && !introActive;
+  if (worldRunning) {
+    if (gameplayActive() && firingHeld && !enemyIntroActive) shoot();
+    if (gameplayActive() && !enemyIntroActive) movePlayer(delta);
     updatePlayerRegeneration(delta,elapsed);
     updateSpawning(delta);
     updateEnemies(delta, elapsed);
@@ -8163,7 +8171,7 @@ function animate() {
     updateAbilityEffects(delta);
     updateNanoCells(delta,elapsed);
     updateSquadUI(elapsed);
-    updateCapturePrompt();
+    if (gameplayActive()) updateCapturePrompt();
   } else {updateOnlyEnemyDeaths(delta);updateNanoCells(delta,elapsed);}
   flushPlayerDamageFeedback();
   updateSpawnGates(delta,elapsed);
