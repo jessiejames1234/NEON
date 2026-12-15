@@ -3918,6 +3918,7 @@ function spawnEnemy(typeId, elite = false) {
   enemies.push(enemy);
   playEnemySound(enemy, "spawn");
   updateEnemyCount();
+  queueEnemyIntroIfNew(enemy);
 }
 
 function livingHostiles() {
@@ -6587,6 +6588,11 @@ function resetGame() {
   }
   syncWeaponHud();
   waveActive = false;
+  introActive = false;
+  introCompletedThisRun = false;
+  introducedEnemyTypes.clear();
+  enemyIntroQueue.length = 0;
+  finishEnemyIntro(false);
   waveStartedAt=0;
   nextWaveAt=0;
   missionComplete = false;
@@ -6793,9 +6799,9 @@ function showGameplayUI() {
   hud.classList.remove("hidden");
   squadPanelEl.classList.remove("hidden");
   clock.getDelta();
-  if (currentWave === 0 && !waveActive) {
+  if (currentWave === 0 && !waveActive && !introActive && !introCompletedThisRun) {
     clearTimeout(nextWaveTimer);
-    nextWaveTimer = window.setTimeout(() => beginWave(1), 1200);
+    startIntroCinematic();
   }
 }
 
@@ -6898,7 +6904,19 @@ window.addEventListener("keydown", (event) => {
   if ((event.code === "Digit1" || event.code === "Numpad1") && !event.repeat) switchWeapon();
   if ((event.code === "Digit2" || event.code === "Numpad2") && !event.repeat) setSquadMode("attack");
   if ((event.code === "Digit3" || event.code === "Numpad3") && !event.repeat) setSquadMode("protect");
+  if (event.code === "Tab" && (introActive || enemyIntroActive) && !event.repeat) {
+    event.preventDefault();
+    if (introActive) finishIntroCinematic();
+    else finishEnemyIntro();
+    return;
+  }
+  if ((event.code === "Space" || event.code === "Enter") && (introActive || enemyIntroActive) && !event.repeat) {
+    if (introActive) finishIntroCinematic();
+    else finishEnemyIntro();
+    return;
+  }
   if (event.code === "KeyV" && !event.repeat) toggleMasterVolume();
+  if (event.code === "KeyC" && !event.repeat && gameplayActive()) toggleThirdPersonCamera();
   if (event.code === "Minus" || event.code === "NumpadSubtract") {initAudio();setMasterVolume(masterVolume-.05);}
   if (event.code === "Equal" || event.code === "NumpadAdd") {initAudio();setMasterVolume(masterVolume+.05);}
 });
@@ -7402,14 +7420,378 @@ function updateWaveStatusHud(){
   statusEl.textContent=`WAVE ${currentWave} // STANDBY`;
 }
 
+// First-time enemy introduction: 3-second 0.1x slow-mo smooth camera flyover + intel card.
+const enemyIntroCardEl = document.querySelector("#enemy-intro-card");
+const enemyIntroIdEl = document.querySelector("#enemy-intro-id");
+const enemyIntroNameEl = document.querySelector("#enemy-intro-name");
+const enemyIntroRoleEl = document.querySelector("#enemy-intro-role");
+const enemyIntroSkillNameEl = document.querySelector("#enemy-intro-skill-name");
+const enemyIntroSkillDescEl = document.querySelector("#enemy-intro-skill-desc");
+const enemyIntroProgressEl = document.querySelector("#enemy-intro-progress");
+
+const ENEMY_INTRO_DURATION_MS = 3000;
+const ENEMY_INTEL = {
+  1: { role: "Fast close-range robotic predator that rushes in to bite.", skill: "Scrap Burrow", desc: "Digs underground, travels toward you, and erupts from a warning circle." },
+  2: { role: "Floating ranged drone that fires steady energy bolts.", skill: "Malfunction Barrage", desc: "Fires 4 rapid erratic shots, then stalls briefly — strike while stunned." },
+  3: { role: "Fast pack runner that rushes in and retreats.", skill: "Radiation Pack", desc: "Boosts nearby Glow Rats and explodes when eliminated." },
+  4: { role: "Disciplined mid-range security unit.", skill: "Scanning Lock", desc: "Marks your position before firing a high-accuracy strike." },
+  5: { role: "Relentless close-quarters brawler.", skill: "Rust Charge", desc: "Triggers a rapid speed surge — sidestep behind cover." },
+  6: { role: "Airborne rapid-fire pulse drone.", skill: "EMP Pulse", desc: "Emits a 7-meter shockwave that temporarily disables sprinting." },
+  7: { role: "Agile eight-legged ambush spider.", skill: "Electric Web", desc: "Deploys a damaging web that slows movement. Shoot or avoid it." },
+  8: { role: "Heavy front-line trooper with a damage-reducing shield.", skill: "Shield Bash", desc: "Charges in and knocks you back — aim for the head." },
+  9: { role: "Hazardous close-range bio-mechanical unit.", skill: "Toxic Cloud", desc: "Releases a lingering poison zone that deals continuous damage." },
+  10: { role: "Long-range precision marksman.", skill: "Laser Mark", desc: "Telegraphs a devastating double-damage sniper shot — move fast." },
+  11: { role: "Stealth melee assassin with active camouflage.", skill: "Predator Cloak", desc: "Cloaks, teleports behind you, and performs a delayed strike." },
+  12: { role: "Support unit that keeps hostile squads alive.", skill: "Repair Station", desc: "Deploys a glowing device that heals nearby enemies — destroy it first." },
+  13: { role: "Short-range incendiary bruiser.", skill: "Flame Wall", desc: "Places 3 persistent burning zones across your path." },
+  14: { role: "Elusive teleporting air unit.", skill: "Phantom Copies", desc: "Teleports and spawns 3 shootable holographic decoys." },
+  15: { role: "Heavily armored rapid-fire powerhouse.", skill: "Suppression Mode", desc: "Locks down and unleashes a 12-shot heavy barrage." },
+  16: { role: "High-threat caster firing homing plasma.", skill: "Gravity Orb", desc: "Creates a shootable orb that pulls you inward and deals damage." },
+  17: { role: "Massive rocket-armed artillery walker.", skill: "Targeted Bombardment", desc: "Marks 3 delayed explosive zones around you — keep moving." },
+  18: { role: "Ultra-fast melee teleporting duelist.", skill: "Shadow Strike", desc: "Teleports right behind you for a lethal delayed slash." },
+  19: { role: "Colossal armored guardian with heavy fire.", skill: "Titan Stomp", desc: "Sends a wide expanding ground shockwave — jump over the ring." },
+  20: { role: "FINAL BOSS — Multi-phase orbital core entity.", skill: "Core Protocols", desc: "Rotating lasers, bombardment, gravity orbs, and reinforcements." },
+};
+
+const introducedEnemyTypes = new Set();
+const enemyIntroQueue = [];
+let enemyIntroActive = false;
+let enemyIntroTarget = null;
+let enemyIntroStartedAt = 0;
+const _eiSavedPos = new THREE.Vector3();
+const _eiSavedQuat = new THREE.Quaternion();
+const _eiEnemyPos = new THREE.Vector3();
+const _eiEnemyForward = new THREE.Vector3();
+const _eiLookAt = new THREE.Vector3();
+const _eiCamGoal = new THREE.Vector3();
+
+function queueEnemyIntroIfNew(enemy) {
+  if (!enemy || enemy.tamed || introducedEnemyTypes.has(enemy.typeId)) return;
+  introducedEnemyTypes.add(enemy.typeId);
+  if (enemyIntroActive) {
+    enemyIntroQueue.push(enemy);
+    return;
+  }
+  if (introActive || !gameplayActive() || missionComplete || gameOver) {
+    enemyIntroQueue.push(enemy);
+    return;
+  }
+  startEnemyIntro(enemy);
+}
+
+function startEnemyIntro(enemy) {
+  if (!enemy || !enemy.alive || !enemy.group) return;
+  enemyIntroActive = true;
+  enemyIntroTarget = enemy;
+  enemyIntroStartedAt = performance.now();
+  firingHeld = false;
+  keys.clear();
+
+  const intel = ENEMY_INTEL[enemy.typeId] || {
+    role: "Hostile combat unit deployed to the outpost.",
+    skill: enemy.type?.skill?.name || "Signature Attack",
+    desc: "Stay mobile and eliminate on sight.",
+  };
+  if (enemyIntroIdEl) enemyIntroIdEl.textContent = `NEW HOSTILE // E${enemy.typeId}`;
+  if (enemyIntroNameEl) enemyIntroNameEl.textContent = enemy.type?.name || `ENEMY ${enemy.typeId}`;
+  if (enemyIntroRoleEl) enemyIntroRoleEl.textContent = intel.role;
+  if (enemyIntroSkillNameEl) enemyIntroSkillNameEl.textContent = `SKILL: ${intel.skill}`;
+  if (enemyIntroSkillDescEl) enemyIntroSkillDescEl.textContent = intel.desc;
+  if (enemyIntroProgressEl) enemyIntroProgressEl.style.transform = "scaleX(1)";
+  enemyIntroCardEl?.classList.remove("hidden");
+
+  const visorEl = document.querySelector(".helmet-visor");
+  if (visorEl) visorEl.style.opacity = "0";
+  gun.visible = false;
+  secondaryGunPivot.visible = false;
+}
+
+function finishEnemyIntro(checkQueue = true) {
+  if (!enemyIntroActive && !enemyIntroCardEl) return;
+  enemyIntroActive = false;
+  enemyIntroTarget = null;
+  enemyIntroCardEl?.classList.add("hidden");
+  const visorEl = document.querySelector(".helmet-visor");
+  if (visorEl) visorEl.style.opacity = (thirdPersonMode || introActive) ? "0" : "";
+  if (!thirdPersonMode && !introActive && typeof syncWeaponModels === "function") syncWeaponModels();
+  if (checkQueue && enemyIntroQueue.length > 0 && !introActive && gameplayActive() && !missionComplete && !gameOver) {
+    while (enemyIntroQueue.length > 0) {
+      const next = enemyIntroQueue.shift();
+      if (next && next.alive && !next.tamed) {
+        startEnemyIntro(next);
+        break;
+      }
+    }
+  }
+}
+
+// 5-second cinematic intro camera sweep ("flex") before Wave 1 begins.
+let introActive = false;
+let introCompletedThisRun = false;
+let introStartedAt = 0;
+const INTRO_DURATION_MS = 5000;
+const _introSavedPos = new THREE.Vector3();
+const _introSavedQuat = new THREE.Quaternion();
+const _introTarget = new THREE.Vector3();
+
+function startIntroCinematic() {
+  introActive = true;
+  introStartedAt = performance.now();
+  firingHeld = false;
+  keys.clear();
+  const visorEl = document.querySelector(".helmet-visor");
+  if (visorEl) visorEl.style.opacity = "0";
+  gun.visible = false;
+  secondaryGunPivot.visible = false;
+  statusEl.textContent = "OPERATIVE DEPLOYING // TAB TO SKIP (5)";
+}
+
+function finishIntroCinematic() {
+  if (!introActive) return;
+  introActive = false;
+  introCompletedThisRun = true;
+  const visorEl = document.querySelector(".helmet-visor");
+  if (visorEl) visorEl.style.opacity = thirdPersonMode ? "0" : "";
+  if (!thirdPersonMode && typeof syncWeaponModels === "function") syncWeaponModels();
+  if (currentWave === 0 && !waveActive && !missionComplete && !gameOver) {
+    clearTimeout(nextWaveTimer);
+    beginWave(1);
+  }
+}
+
+// Full armored sci-fi operative character model (legs visible in 1P, complete body in 3P).
+let thirdPersonMode = false;
+let playerWalkPhase = 0;
+const _tpCamSavedPos = new THREE.Vector3();
+const _tpForward = new THREE.Vector3();
+const _tpRight = new THREE.Vector3();
+const _tpWorldUp = new THREE.Vector3(0, 1, 0);
+const _tpLastPlayerPos = new THREE.Vector3();
+let _tpHasLastPos = false;
+
+const playerChar = new THREE.Group();
+playerChar.name = "player-operative";
+scene.add(playerChar);
+
+const _pSuitMat = material(0x161f29, .62, .25);
+const _pArmorMat = material(0x3a4d5f, .32, .86);
+const _pTrimMat = material(0x5b7287, .24, .92);
+const _pRubberMat = material(0x0c1117, .82, .12);
+const _pCyanMat = new THREE.MeshBasicMaterial({ color: 0x43f4d0 });
+const _pGunAccentMat = new THREE.MeshBasicMaterial({ color: 0x43f4d0 });
+const _pVisorMat = new THREE.MeshBasicMaterial({ color: 0x55f7ff });
+
+function _addCharPart(parent, w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * .16), mat);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  parent.add(m);
+  return m;
+}
+
+// Lower body (legs & boots) — visible in BOTH 1P (looking down) and 3P!
+const playerLowerBody = new THREE.Group();
+playerChar.add(playerLowerBody);
+// Armored utility belt / pelvis
+_addCharPart(playerLowerBody, .42, .14, .26, _pArmorMat, 0, .92, 0);
+_addCharPart(playerLowerBody, .1, .06, .04, _pCyanMat, 0, .92, -.135);
+for (const side of [-1, 1]) {
+  _addCharPart(playerLowerBody, .08, .1, .08, _pRubberMat, side * .22, .91, 0);
+}
+
+function _buildLeg(side) {
+  const hip = new THREE.Group();
+  hip.position.set(side * .135, .86, 0);
+  playerLowerBody.add(hip);
+  // Thigh + side armor plate
+  _addCharPart(hip, .165, .38, .175, _pSuitMat, 0, -.19, 0);
+  _addCharPart(hip, .18, .22, .18, _pArmorMat, side * .01, -.16, -.01);
+  // Knee pivot
+  const knee = new THREE.Group();
+  knee.position.set(0, -.39, 0);
+  hip.add(knee);
+  _addCharPart(knee, .14, .11, .14, _pTrimMat, 0, -.01, -.045);
+  // Shin + armored greave
+  _addCharPart(knee, .145, .34, .16, _pSuitMat, 0, -.2, 0);
+  _addCharPart(knee, .16, .24, .09, _pArmorMat, 0, -.2, -.055);
+  _addCharPart(knee, .06, .12, .025, _pCyanMat, 0, -.18, -.105);
+  // Armored combat boot
+  _addCharPart(knee, .16, .11, .28, _pRubberMat, 0, -.42, -.05);
+  _addCharPart(knee, .17, .05, .18, _pArmorMat, 0, -.39, -.09);
+  return { hip, knee };
+}
+const playerLeftLeg = _buildLeg(-1);
+const playerRightLeg = _buildLeg(1);
+
+// Upper body (torso, backpack, head/helmet, arms, 3P weapon) — hidden in 1P so it never clips the camera!
+const playerUpperBody = new THREE.Group();
+playerChar.add(playerUpperBody);
+
+// Torso & layered titanium chest armor
+_addCharPart(playerUpperBody, .42, .52, .26, _pSuitMat, 0, 1.24, 0);
+_addCharPart(playerUpperBody, .46, .28, .3, _pArmorMat, 0, 1.34, -.01);
+_addCharPart(playerUpperBody, .28, .12, .05, _pTrimMat, 0, 1.36, -.155);
+_addCharPart(playerUpperBody, .16, .04, .03, _pCyanMat, 0, 1.36, -.18);
+_addCharPart(playerUpperBody, .05, .16, .03, _pCyanMat, 0, 1.21, -.14);
+// Armored neck collar
+_addCharPart(playerUpperBody, .26, .08, .24, _pTrimMat, 0, 1.52, 0);
+// Rear life-support / thruster backpack
+_addCharPart(playerUpperBody, .34, .42, .18, _pArmorMat, 0, 1.3, .19);
+_addCharPart(playerUpperBody, .22, .28, .08, _pRubberMat, 0, 1.3, .29);
+for (const side of [-1, 1]) {
+  _addCharPart(playerUpperBody, .06, .18, .05, _pCyanMat, side * .09, 1.29, .325);
+  _addCharPart(playerUpperBody, .09, .09, .1, _pTrimMat, side * .1, 1.07, .23);
+}
+
+// Head & tactical sci-fi helmet
+const playerHead = new THREE.Group();
+playerHead.position.set(0, 1.67, 0);
+playerUpperBody.add(playerHead);
+_addCharPart(playerHead, .25, .26, .27, _pArmorMat, 0, 0, 0);
+_addCharPart(playerHead, .265, .09, .2, _pTrimMat, 0, .09, -.02);
+// Glowing curved visor (front = -Z)
+_addCharPart(playerHead, .22, .095, .055, _pVisorMat, 0, .01, -.132);
+_addCharPart(playerHead, .235, .05, .1, _pRubberMat, 0, -.09, -.1);
+// Side ear comm pods + subtle antenna
+for (const side of [-1, 1]) {
+  _addCharPart(playerHead, .045, .1, .1, _pTrimMat, side * .14, .01, 0);
+}
+_addCharPart(playerHead, .018, .16, .018, _pTrimMat, .135, .14, .04);
+_addCharPart(playerHead, .028, .028, .028, _pCyanMat, .135, .22, .04);
+
+// Arms
+function _buildArm(side) {
+  const shoulder = new THREE.Group();
+  shoulder.position.set(side * .29, 1.44, 0);
+  playerUpperBody.add(shoulder);
+  // Pauldron armor
+  _addCharPart(shoulder, .15, .13, .17, _pArmorMat, side * .02, .02, 0, 0, 0, -side * .22);
+  _addCharPart(shoulder, .04, .06, .12, _pCyanMat, side * .09, .02, 0);
+  // Upper arm
+  _addCharPart(shoulder, .115, .28, .12, _pSuitMat, 0, -.15, 0);
+  // Forearm & tactical bracer + glove
+  _addCharPart(shoulder, .125, .26, .13, _pArmorMat, 0, -.41, -.03, -.15, 0, 0);
+  _addCharPart(shoulder, .11, .11, .12, _pRubberMat, 0, -.57, -.05);
+  return shoulder;
+}
+const playerLeftArm = _buildArm(-1);
+const playerRightArm = _buildArm(1);
+
+// 3P Weapon silhouette mounted cleanly on the right hand aiming straight forward (-Z).
+const playerThirdPersonGun = new THREE.Group();
+playerThirdPersonGun.position.set(0, -.54, -.12);
+playerThirdPersonGun.rotation.set(-Math.PI / 2, 0, 0);
+_addCharPart(playerThirdPersonGun, .085, .115, .58, _pRubberMat, 0, 0, -.2);
+_addCharPart(playerThirdPersonGun, .062, .072, .44, _pTrimMat, 0, .025, -.46);
+_addCharPart(playerThirdPersonGun, .072, .028, .38, _pGunAccentMat, 0, .068, -.32);
+playerRightArm.add(playerThirdPersonGun);
+
+function toggleThirdPersonCamera() {
+  thirdPersonMode = !thirdPersonMode;
+  const visorEl = document.querySelector(".helmet-visor");
+  if (visorEl) visorEl.style.opacity = thirdPersonMode ? "0" : "";
+  if (thirdPersonMode) {
+    gun.visible = false;
+    secondaryGunPivot.visible = false;
+    statusEl.textContent = "Third-Person Camera ON (press C for First-Person)";
+  } else {
+    if (typeof syncWeaponModels === "function") syncWeaponModels();
+    statusEl.textContent = "First-Person Camera ON (press C for Third-Person)";
+  }
+}
+
+function updatePlayerCharacter(delta, elapsed) {
+  const active = gameplayActive();
+  const showFull = introActive || (thirdPersonMode && active);
+  playerUpperBody.visible = introActive || active || thirdPersonMode;
+  playerLowerBody.visible = introActive || active || thirdPersonMode;
+  // In 1P keep torso/chest + legs visible when looking down; hide head & arms so they never clip the camera.
+  playerHead.visible = showFull;
+  playerLeftArm.visible = showFull;
+  playerRightArm.visible = showFull;
+  if (showFull) {
+    gun.visible = false;
+    secondaryGunPivot.visible = false;
+    _pGunAccentMat.color.setHex(activeWeapon().color);
+  }
+
+  // Place operative cleanly at player's true foot position (allow going below floor during No Clip)
+  const feetY = noClipMode ? camera.position.y - PLAYER.eyeHeight : Math.max(0, camera.position.y - PLAYER.eyeHeight);
+  playerChar.position.set(camera.position.x, feetY, camera.position.z);
+
+  // Align character body yaw to camera look yaw (front = -Z)
+  camera.getWorldDirection(_tpForward);
+  _tpForward.y = 0;
+  if (_tpForward.lengthSq() > 1e-5) {
+    playerChar.rotation.y = Math.atan2(-_tpForward.x, -_tpForward.z);
+  }
+  // Slightly push torso/legs back in 1P so looking straight down frames chest, belt, thighs, and boots cleanly
+  if (!thirdPersonMode && !introActive) {
+    playerChar.position.x += Math.sin(playerChar.rotation.y) * 0.18;
+    playerChar.position.z += Math.cos(playerChar.rotation.y) * 0.18;
+  }
+
+  // Compute movement speed from position delta
+  let speed = 0;
+  if (_tpHasLastPos && delta > 0.0001) {
+    speed = Math.hypot(camera.position.x - _tpLastPlayerPos.x, camera.position.z - _tpLastPlayerPos.z) / delta;
+  }
+  _tpLastPlayerPos.copy(camera.position);
+  _tpHasLastPos = true;
+
+  const moveAmt = THREE.MathUtils.clamp(speed / 6.5, 0, 1.35);
+  const airborne = !canJump && !noClipMode;
+  if (moveAmt > 0.05 && !airborne) {
+    playerWalkPhase += delta * (6.5 + moveAmt * 5.2);
+  }
+
+  const stride = Math.sin(playerWalkPhase) * 0.62 * Math.min(1, moveAmt);
+  const leftLift = Math.max(0, -Math.sin(playerWalkPhase)) * 0.45 * Math.min(1, moveAmt);
+  const rightLift = Math.max(0, Math.sin(playerWalkPhase)) * 0.45 * Math.min(1, moveAmt);
+
+  if (airborne) {
+    playerLeftLeg.hip.rotation.x = .32;
+    playerLeftLeg.knee.rotation.x = .55;
+    playerRightLeg.hip.rotation.x = -.22;
+    playerRightLeg.knee.rotation.x = .42;
+  } else {
+    playerLeftLeg.hip.rotation.x = stride;
+    playerLeftLeg.knee.rotation.x = leftLift;
+    playerRightLeg.hip.rotation.x = -stride;
+    playerRightLeg.knee.rotation.x = rightLift;
+  }
+
+  // Slight torso/head breathing & aim tilt
+  const breath = Math.sin(elapsed * 2.4) * 0.012;
+  playerUpperBody.position.y = Math.abs(Math.cos(playerWalkPhase)) * 0.03 * Math.min(1, moveAmt) + breath;
+  const pitch = THREE.MathUtils.clamp(camera.rotation.x, -0.55, 0.55);
+  playerHead.rotation.x = pitch * 0.55;
+  // Right arm aims weapon cleanly forward (-Z); left arm holds forward support or swings
+  playerRightArm.rotation.x = Math.PI / 2 + pitch * 0.65;
+  playerRightArm.rotation.y = 0;
+  playerRightArm.rotation.z = 0.04;
+  playerLeftArm.rotation.x = carriedEnemy ? Math.PI * 0.42 : (showFull ? Math.PI * 0.22 - stride * 0.28 : -stride * 0.45);
+  playerLeftArm.rotation.z = 0.08;
+}
+
 function animate() {
   if (document.hidden) { clock.getDelta(); return; }
   renderFrame+=1;
-  const delta = Math.min(clock.getDelta(), 0.05);
+  const rawDelta = Math.min(clock.getDelta(), 0.05);
+  const delta = enemyIntroActive ? rawDelta * 0.1 : rawDelta;
   const elapsed = clock.elapsedTime;
-  if (gameplayActive() && !missionComplete && !gameOver) {
-    if(firingHeld)shoot();
-    movePlayer(delta);
+  if (!enemyIntroActive && !introActive && enemyIntroQueue.length > 0 && gameplayActive() && !missionComplete && !gameOver) {
+    while (enemyIntroQueue.length > 0) {
+      const next = enemyIntroQueue.shift();
+      if (next && next.alive && !next.tamed) {
+        startEnemyIntro(next);
+        break;
+      }
+    }
+  }
+  if (gameplayActive() && !missionComplete && !gameOver && !introActive) {
+    if (firingHeld && !enemyIntroActive) shoot();
+    if (!enemyIntroActive) movePlayer(delta);
     updatePlayerRegeneration(delta,elapsed);
     updateSpawning(delta);
     updateEnemies(delta, elapsed);
@@ -7436,13 +7818,129 @@ function animate() {
   if (orbitalRing) orbitalRing.rotation.z -= delta * .006;
   updateCarryTutorial(elapsed);
   updateWeapon(delta, elapsed);
+  updatePlayerCharacter(delta, elapsed);
   updatePlayerDeathAnimation();
   updateMobileWorldUI(elapsed);
   updateAmmoWarning();
   updateWaveStatusHud();
   adaptQuality(delta);
   updatePerformanceMonitor();
-  renderer.render(scene, camera);
+
+  // Cinematic 5-second intro sweep that smoothly orbits the full operative and glides into first-person eyes.
+  if (introActive) {
+    const t = THREE.MathUtils.clamp((performance.now() - introStartedAt) / INTRO_DURATION_MS, 0, 1);
+    const remain = Math.max(1, Math.ceil((1 - t) * 5));
+    statusEl.textContent = `OPERATIVE DEPLOYING // TAB TO SKIP (${remain})`;
+    // Smooth cubic ease-in-out
+    const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    _introSavedPos.copy(camera.position);
+    _introSavedQuat.copy(camera.quaternion);
+
+    const feetY = Math.max(0, _introSavedPos.y - PLAYER.eyeHeight);
+    _introTarget.set(_introSavedPos.x, feetY + 1.18, _introSavedPos.z);
+
+    // Arc starts wide in front-right (showing operative + arena), sweeps across front, then glides right behind into eyes!
+    const angle = THREE.MathUtils.lerp(-0.95, Math.PI, ease);
+    const dist = Math.sin((1 - ease) * Math.PI * 0.5) * 5.6;
+    const heightOff = THREE.MathUtils.lerp(1.55, 0.0, ease);
+    camera.position.set(
+      _introTarget.x + Math.sin(angle) * dist,
+      feetY + PLAYER.eyeHeight + heightOff,
+      _introTarget.z - Math.cos(angle) * dist
+    );
+    camera.lookAt(_introTarget);
+    // Keep full character (head, helmet, arms, backpack) visible until the camera actually enters the helmet!
+    if (dist < 0.48) {
+      playerHead.visible = false;
+      playerLeftArm.visible = false;
+      playerRightArm.visible = false;
+    }
+    if (dist < 0.34) {
+      playerUpperBody.visible = false;
+    }
+    if (ease > 0.78) {
+      const blend = (ease - 0.78) / 0.22;
+      camera.quaternion.slerp(_introSavedQuat, blend * blend);
+    }
+    renderer.render(scene, camera);
+    camera.position.copy(_introSavedPos);
+    camera.quaternion.copy(_introSavedQuat);
+
+    if (t >= 1) finishIntroCinematic();
+    return;
+  }
+
+  // 3-second slow-mo (0.1x) enemy reveal camera flyover: smoothly zooms to new enemy and returns to player.
+  if (enemyIntroActive) {
+    const t = THREE.MathUtils.clamp((performance.now() - enemyIntroStartedAt) / ENEMY_INTRO_DURATION_MS, 0, 1);
+    if (enemyIntroProgressEl) enemyIntroProgressEl.style.transform = `scaleX(${Math.max(0, 1 - t)})`;
+
+    if (!enemyIntroTarget || !enemyIntroTarget.alive) {
+      finishEnemyIntro();
+    } else {
+      _eiSavedPos.copy(camera.position);
+      _eiSavedQuat.copy(camera.quaternion);
+      enemyIntroTarget.group.getWorldPosition(_eiEnemyPos);
+      const scale = enemyIntroTarget.type?.scale || 1;
+      const focusY = _eiEnemyPos.y + Math.max(0.65, scale * 0.95);
+      _eiLookAt.set(_eiEnemyPos.x, focusY, _eiEnemyPos.z);
+
+      // Approach angle from front-right of the enemy facing toward the player
+      _eiEnemyForward.subVectors(_eiSavedPos, _eiEnemyPos);
+      _eiEnemyForward.y = 0;
+      if (_eiEnemyForward.lengthSq() < 0.001) _eiEnemyForward.set(0, 0, 1);
+      _eiEnemyForward.normalize();
+      const baseAngle = Math.atan2(_eiEnemyForward.x, _eiEnemyForward.z);
+      const camDist = Math.max(2.9, scale * 3.15);
+      const orbitOffset = (t - 0.5) * 0.48;
+      _eiCamGoal.set(
+        _eiEnemyPos.x + Math.sin(baseAngle + orbitOffset) * camDist,
+        focusY + Math.max(0.55, scale * 0.45),
+        _eiEnemyPos.z + Math.cos(baseAngle + orbitOffset) * camDist
+      );
+
+      // Smoothly fly in (0 -> 0.24), hold/slow orbit (0.24 -> 0.78), snap smoothly back (0.78 -> 1.0)
+      let blend = 1;
+      if (t < 0.24) {
+        const u = t / 0.24;
+        blend = 1 - Math.pow(1 - u, 3);
+      } else if (t > 0.78) {
+        const u = (t - 0.78) / 0.22;
+        blend = 1 - u * u * u;
+      }
+
+      camera.position.lerpVectors(_eiSavedPos, _eiCamGoal, blend);
+      camera.lookAt(_eiLookAt);
+      const lookQuat = camera.quaternion.clone();
+      camera.quaternion.slerpQuaternions(_eiSavedQuat, lookQuat, blend);
+
+      renderer.render(scene, camera);
+      camera.position.copy(_eiSavedPos);
+      camera.quaternion.copy(_eiSavedQuat);
+
+      if (t >= 1) finishEnemyIntro();
+      return;
+    }
+  }
+
+  // Render from over-the-shoulder 3P offset without altering true player eye position for AI/physics!
+  if (thirdPersonMode && gameplayActive() && !deathAnimationActive) {
+    _tpCamSavedPos.copy(camera.position);
+    camera.getWorldDirection(_tpForward);
+    _tpRight.crossVectors(_tpForward, _tpWorldUp).normalize();
+    camera.position.addScaledVector(_tpForward, -4.35);
+    camera.position.addScaledVector(_tpRight, 0.5);
+    camera.position.y = noClipMode ? camera.position.y + 0.85 : Math.max(0.85, camera.position.y + 0.85);
+    // Keep camera inside outer arena perimeter only when No Clip is off
+    if (!noClipMode) {
+      camera.position.x = THREE.MathUtils.clamp(camera.position.x, -23.6, 23.6);
+      camera.position.z = THREE.MathUtils.clamp(camera.position.z, -48.6, 23.6);
+    }
+    renderer.render(scene, camera);
+    camera.position.copy(_tpCamSavedPos);
+  } else {
+    renderer.render(scene, camera);
+  }
 }
 
 renderer.setAnimationLoop(animate);
