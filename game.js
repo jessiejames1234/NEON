@@ -6351,6 +6351,16 @@ function killEnemy(enemy, isHeadshot = false) {
   const killCash = enemyKillCredits(enemy);
   awardCredits(killCash);
   if (isHeadshot) awardCredits(10, "HS");
+  if (coop?.isHost() && enemy.netId) {
+    coop.broadcast({
+      type: "enemy-killed",
+      netId: enemy.netId,
+      typeId: enemy.typeId,
+      elite: Boolean(enemy.elite),
+      points: earnedPoints,
+      cash: killCash,
+    });
+  }
   hideHostileTracking(enemy);
   if (enemy.typeId === 1) {
     enemy.group.visible = true;
@@ -7497,6 +7507,7 @@ const _eiCamGoal = new THREE.Vector3();
 
 function queueEnemyIntroIfNew(enemy) {
   if (!enemy || enemy.tamed || introducedEnemyTypes.has(enemy.typeId)) return;
+  if (coop?.isActive()) return; // Keep Co-op timing synced between all players
   introducedEnemyTypes.add(enemy.typeId);
   if (enemyIntroActive) {
     enemyIntroQueue.push(enemy);
@@ -7969,6 +7980,31 @@ function handleCoopMessage(msg) {
     _coopLastPlayerSend = 0;
     return;
   }
+  if (msg.type === "enemy-killed" && coop.isClient()) {
+    const enemy = remoteEnemies.get(msg.netId);
+    if (enemy) {
+      playEnemySound(enemy, "death", 1);
+      remoteEnemies.delete(msg.netId);
+      const idx = enemies.indexOf(enemy);
+      if (idx >= 0) enemies.splice(idx, 1);
+      removeEnemyFromHitMeshes(enemy);
+      hideHostileTracking(enemy);
+      scene.remove(enemy.group);
+      disposeEnemyResources(enemy);
+    }
+    const pts = Math.max(0, Math.round(Number(msg.points) || 0));
+    const cash = Math.max(0, Math.round(Number(msg.cash) || 0));
+    if (pts) {
+      runKills += 1;
+      runPoints += pts;
+      markRunScoreDirty();
+      runPointsEl.textContent = runPoints.toLocaleString();
+      showPointsAward(pts);
+    }
+    if (cash) awardCredits(cash);
+    updateEnemyCount();
+    return;
+  }
   if (msg.type === "enemy-hit" && coop.isHost()) {
     const enemy = enemies.find((e) => e.netId === msg.netId && e.alive && !e.tamed);
     if (enemy) damageEnemy(enemy, Math.min(300, Math.max(1, Number(msg.damage) || 25)), msg.hitPart || "body", true);
@@ -8068,12 +8104,23 @@ coopLeaveBtn?.addEventListener("click", () => {
   coop.leave("Returned to Solo mode.");
 });
 
+function _lerpAngle(current, target, alpha) {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function updateCoop(delta, elapsed) {
-  // Smoothly interpolate all remote teammates
+  // Smoothly interpolate all remote teammates (position, yaw, pitch, and walk cycle)
+  const smooth = Math.min(1, delta * 14);
   for (const avatar of remotePlayers.values()) {
-    avatar.group.position.lerp(avatar.targetPos, Math.min(1, delta * 12));
-    avatar.group.rotation.y = avatar.targetYaw;
-    avatar.rightArm.rotation.x = Math.PI / 2 + avatar.targetPitch * 0.65;
+    avatar.group.position.lerp(avatar.targetPos, smooth);
+    avatar.group.rotation.y = _lerpAngle(avatar.group.rotation.y, avatar.targetYaw, smooth);
+    avatar.rightArm.rotation.x = THREE.MathUtils.lerp(
+      avatar.rightArm.rotation.x,
+      Math.PI / 2 + avatar.targetPitch * 0.65,
+      smooth
+    );
     if (avatar.walking && !avatar.airborne) {
       avatar.walkPhase += delta * 10;
       const s = Math.sin(avatar.walkPhase) * 0.52;
@@ -8087,11 +8134,15 @@ function updateCoop(delta, elapsed) {
     }
   }
 
-  // Smoothly interpolate remote enemies for Clients
+  // Smoothly interpolate remote enemies for Clients (no local AI fighting the Host!)
   if (coop.isClient()) {
     for (const enemy of remoteEnemies.values()) {
-      enemy.group.position.lerp(enemy.targetPos, Math.min(1, delta * 12));
-      enemy.group.rotation.y = enemy.targetRy;
+      const distSq = enemy.group.position.distanceToSquared(enemy.targetPos);
+      enemy.group.position.lerp(enemy.targetPos, smooth);
+      enemy.group.rotation.y = _lerpAngle(enemy.group.rotation.y, enemy.targetRy, smooth);
+      try {
+        applyEnemyPose(enemy, { elapsed, moving: distSq > 0.002 });
+      } catch { /* ignore if pose helper skips */ }
     }
   }
 
@@ -8165,7 +8216,7 @@ function animate() {
     if (gameplayActive() && !enemyIntroActive) movePlayer(delta);
     updatePlayerRegeneration(delta,elapsed);
     updateSpawning(delta);
-    updateEnemies(delta, elapsed);
+    if (!coop?.isClient()) updateEnemies(delta, elapsed);
     if (!coop?.isClient()) expireCapturableEnemies();
     updateProjectiles(delta);
     updateAbilityEffects(delta);

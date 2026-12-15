@@ -216,7 +216,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
 
       p.on("open", (id) => {
         state.localId = id;
-        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: false });
+        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true });
         hostConn = conn;
 
         conn.on("open", () => {
