@@ -55,6 +55,8 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     localId: "",
     localName: "OPERATIVE",
     connected: false,
+    started: false,
+    localReady: false,
   };
 
   function emitStatus(text, tone = "info") {
@@ -93,6 +95,8 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.code = "";
     state.localId = "";
     state.connected = false;
+    state.started = false;
+    state.localReady = false;
     emitRoster();
     emitStatus(reason, "info");
   }
@@ -105,7 +109,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
         return;
       }
       clientConns.set(conn.peer, conn);
-      roster.set(conn.peer, { id: conn.peer, name: "TEAMMATE", isHost: false });
+      roster.set(conn.peer, { id: conn.peer, name: "TEAMMATE", isHost: false, ready: false });
       emitRoster();
       emitStatus(`HOSTING NEON-${state.code} (${roster.size}/${MAX_PLAYERS})`, "ok");
     });
@@ -114,18 +118,28 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       if (!data || typeof data !== "object") return;
       if (data.type === "hello") {
         const safeName = String(data.name || "TEAMMATE").trim().slice(0, 18) || "TEAMMATE";
-        roster.set(conn.peer, { id: conn.peer, name: safeName, isHost: false });
+        roster.set(conn.peer, { id: conn.peer, name: safeName, isHost: false, ready: false });
         emitRoster();
         emitStatus(`${safeName} joined NEON-${state.code} (${roster.size}/${MAX_PLAYERS})`, "ok");
         try {
           conn.send({
             type: "welcome",
             code: state.code,
+            started: state.started,
             roster: Array.from(roster.values()),
           });
         } catch { /* ignore */ }
-        broadcast({ type: "roster", roster: Array.from(roster.values()) }, conn.peer);
+        broadcast({ type: "roster", started: state.started, roster: Array.from(roster.values()) }, conn.peer);
         onMessage?.({ type: "peer-joined", id: conn.peer, name: safeName });
+        return;
+      }
+      if (data.type === "set-ready") {
+        const entry = roster.get(conn.peer);
+        if (entry) {
+          entry.ready = Boolean(data.ready);
+          emitRoster();
+          broadcast({ type: "roster", started: state.started, roster: Array.from(roster.values()) });
+        }
         return;
       }
       // Relay player states & shot VFX to other clients
@@ -142,7 +156,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       emitRoster();
       onPeerLeft?.(conn.peer);
       broadcast({ type: "peer-left", id: conn.peer });
-      broadcast({ type: "roster", roster: Array.from(roster.values()) });
+      broadcast({ type: "roster", started: state.started, roster: Array.from(roster.values()) });
       if (state.mode === "host") {
         emitStatus(
           `${removed?.name || "Teammate"} left — NEON-${state.code} (${roster.size}/${MAX_PLAYERS})`,
@@ -176,7 +190,9 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
         state.code = code;
         state.localId = id;
         state.connected = true;
-        roster.set(id, { id, name: state.localName, isHost: true });
+        state.started = false;
+        state.localReady = true;
+        roster.set(id, { id, name: state.localName, isHost: true, ready: true });
         emitRoster();
         emitStatus(`HOSTING NEON-${code} (1/${MAX_PLAYERS})`, "ok");
         resolve(code);
@@ -237,7 +253,19 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
             leave(`Room NEON-${code} is full (${MAX_PLAYERS}/${MAX_PLAYERS}).`);
             return;
           }
+          if (data.type === "kicked") {
+            leave("You were kicked by the host.");
+            onMessage?.({ type: "kicked" });
+            return;
+          }
+          if (data.type === "match-start") {
+            state.started = true;
+            emitRoster();
+            onMessage?.({ type: "match-start" });
+            return;
+          }
           if (data.type === "welcome" || data.type === "roster") {
+            if (typeof data.started === "boolean") state.started = data.started;
             roster.clear();
             (data.roster || []).forEach((m) => roster.set(m.id, m));
             emitRoster();
@@ -277,12 +305,51 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     });
   }
 
+  function setReady(ready) {
+    if (state.mode !== "client" || !hostConn?.open) return;
+    state.localReady = Boolean(ready);
+    try { hostConn.send({ type: "set-ready", ready: state.localReady }); } catch { /* ignore */ }
+    const self = roster.get(state.localId);
+    if (self) self.ready = state.localReady;
+    emitRoster();
+  }
+
+  function kickPeer(peerId) {
+    if (state.mode !== "host") return;
+    const conn = clientConns.get(peerId);
+    if (!conn) return;
+    try { conn.send({ type: "kicked" }); } catch { /* ignore */ }
+    window.setTimeout(() => {
+      try { conn.close(); } catch { /* ignore */ }
+    }, 100);
+  }
+
+  function startMatch() {
+    if (state.mode !== "host") return false;
+    state.started = true;
+    emitRoster();
+    broadcast({ type: "match-start" });
+    broadcast({ type: "roster", started: true, roster: Array.from(roster.values()) });
+    return true;
+  }
+
+  function allNonHostReady() {
+    for (const member of roster.values()) {
+      if (!member.isHost && !member.ready) return false;
+    }
+    return true;
+  }
+
   return {
     state,
     hostRoom,
     joinRoom,
     leave,
     broadcast,
+    setReady,
+    kickPeer,
+    startMatch,
+    allNonHostReady,
     getRoster: () => Array.from(roster.values()),
     isHost: () => state.mode === "host" && state.connected,
     isClient: () => state.mode === "client" && state.connected,

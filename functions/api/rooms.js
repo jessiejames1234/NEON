@@ -43,7 +43,13 @@ export async function onRequestGet({ env }) {
       ORDER BY updated_at DESC
       LIMIT 50
     `).bind(cutoff).all();
-    return json({ rooms: result.results ?? [] });
+    const rooms = (result.results ?? []).map((room) => {
+      const count = Number(room.player_count || 1);
+      const max = Number(room.max_players || 4);
+      const status = count >= max ? "FULL" : Number(room.wave || 0) > 0 ? "ONGOING" : "READY";
+      return { ...room, status };
+    });
+    return json({ rooms });
   } catch (error) {
     console.error("Unable to list coop rooms", error);
     return json({ rooms: [], error: "Server list unavailable." }, 500);

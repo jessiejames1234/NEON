@@ -389,15 +389,22 @@
           <input id="coop-server-name" type="text" maxlength="24" placeholder="Server name (optional)" autocomplete="off" />
           <button id="coop-host-button" class="lobby-create-btn" type="button">CREATE SERVER +</button>
         </div>
-        <div id="coop-active-bar" class="coop-active-bar hidden">
-          <span>IN SERVER <strong id="coop-room-code">NEON-----</strong> (<b id="coop-count">1 / 4</b>)</span>
-          <button id="coop-copy-button" type="button">COPY</button>
-          <button id="coop-enter-button" class="coop-enter-btn" type="button">PLAY →</button>
-          <button id="coop-leave-button" type="button">LEAVE</button>
+        <div id="coop-active-bar" class="coop-room-view hidden">
+          <div class="coop-room-head">
+            <span>SERVER <strong id="coop-room-code">NEON-----</strong> · <b id="coop-count">1 / 4</b></span>
+            <em id="coop-room-status" class="server-status-badge status-ready">READY</em>
+          </div>
+          <ol id="coop-roster-list" class="coop-roster-list"></ol>
+          <div class="coop-room-actions">
+            <button id="coop-copy-button" type="button">COPY CODE</button>
+            <button id="coop-ready-button" class="coop-ready-btn hidden" type="button">READY</button>
+            <button id="coop-enter-button" class="coop-enter-btn" type="button">START MATCH →</button>
+            <button id="coop-leave-button" type="button">LEAVE</button>
+          </div>
         </div>
         <p id="coop-status" class="coop-status">SELECT A SERVER TO JOIN OR CREATE YOUR OWN</p>
         <div class="server-list-head" aria-hidden="true">
-          <span>SERVER</span><span>HOST</span><span>PLAYERS</span><span>WAVE</span><span>ACTION</span>
+          <span>SERVER</span><span>HOST</span><span>PLAYERS</span><span>WAVE</span><span>STATUS</span><span>ACTION</span>
         </div>
         <ol id="server-list" class="server-list" aria-live="polite">
           <li class="server-list-empty">NO ACTIVE SERVERS — CLICK CREATE SERVER TO HOST ONE</li>

@@ -7823,6 +7823,9 @@ const coopHostBtn = document.querySelector("#coop-host-button");
 const coopRefreshBtn = document.querySelector("#coop-refresh-button");
 const coopBackBtn = document.querySelector("#coop-back-button");
 const coopEnterBtn = document.querySelector("#coop-enter-button");
+const coopReadyBtn = document.querySelector("#coop-ready-button");
+const coopRosterListEl = document.querySelector("#coop-roster-list");
+const coopRoomStatusEl = document.querySelector("#coop-room-status");
 const coopServerNameInput = document.querySelector("#coop-server-name");
 const coopActiveBar = document.querySelector("#coop-active-bar");
 const coopRoomCodeEl = document.querySelector("#coop-room-code");
@@ -7976,10 +7979,26 @@ function handleCoopMessage(msg) {
     createTracer(_coopTempStart, _coopTempEnd, w);
     return;
   }
+  if (msg.type === "kicked") {
+    for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
+    clearRemoteEnemies();
+    updateCoopUI("You were kicked by the host.", "error", coop.state);
+    loadServerList();
+    return;
+  }
+  if (msg.type === "match-start") {
+    window.clearInterval(coopLobbyRefreshTimer);
+    coopLobbyRefreshTimer = 0;
+    multiplayerLobbyEl?.classList.add("hidden");
+    initAudio();
+    startGameInput();
+    return;
+  }
   if (msg.type === "peer-joined" && coop.isHost()) {
     // Immediately sync the ongoing wave & enemies to a late-joining player!
     _coopLastEnemySend = 0;
     _coopLastPlayerSend = 0;
+    publishHostRoom();
     return;
   }
   if (msg.type === "enemy-killed" && coop.isClient()) {
@@ -8053,13 +8072,82 @@ function handleCoopMessage(msg) {
   }
 }
 
+function renderCoopRoster(list = coop.getRoster()) {
+  const count = Math.max(1, list.length);
+  if (coopCountEl) coopCountEl.textContent = `${count} / 4`;
+  if (coopRoomStatusEl) {
+    const statusText = count >= 4 ? "FULL" : coop.state.started ? "ONGOING" : "READY";
+    coopRoomStatusEl.textContent = statusText;
+    coopRoomStatusEl.className = `server-status-badge status-${statusText.toLowerCase()}`;
+  }
+  if (coopRosterListEl) {
+    coopRosterListEl.replaceChildren();
+    list.forEach((member) => {
+      const li = document.createElement("li");
+      li.className = "coop-roster-row";
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = member.id === coop.state.localId ? `${member.name} (YOU)` : member.name;
+      const roleEl = document.createElement("span");
+      if (member.isHost) {
+        roleEl.className = "coop-role-badge";
+        roleEl.textContent = "HOST";
+      }
+      const readyEl = document.createElement("span");
+      if (!member.isHost) {
+        readyEl.className = `coop-ready-badge ${member.ready ? "is-ready" : "not-ready"}`;
+        readyEl.textContent = member.ready ? "READY" : "NOT READY";
+      }
+      const actionEl = document.createElement("div");
+      if (coop.isHost() && !member.isHost) {
+        const kickBtn = document.createElement("button");
+        kickBtn.type = "button";
+        kickBtn.className = "coop-kick-btn";
+        kickBtn.textContent = "KICK";
+        kickBtn.addEventListener("click", () => {
+          coop.kickPeer(member.id);
+        });
+        actionEl.append(kickBtn);
+      }
+      li.append(nameEl, roleEl, readyEl, actionEl);
+      coopRosterListEl.append(li);
+    });
+  }
+  // Host has NO Ready button — only START MATCH (enabled when alone or all clients are ready).
+  if (coop.isHost()) {
+    coopReadyBtn?.classList.add("hidden");
+    if (coopEnterBtn) {
+      coopEnterBtn.classList.remove("hidden");
+      const canStart = coop.state.started || coop.allNonHostReady();
+      coopEnterBtn.disabled = !canStart;
+      coopEnterBtn.textContent = coop.state.started ? "RETURN TO MATCH →" : canStart ? "START MATCH →" : "WAITING FOR READY...";
+    }
+  } else if (coop.isClient()) {
+    if (coop.state.started) {
+      coopReadyBtn?.classList.add("hidden");
+      if (coopEnterBtn) {
+        coopEnterBtn.classList.remove("hidden");
+        coopEnterBtn.disabled = false;
+        coopEnterBtn.textContent = "JOIN MATCH →";
+      }
+    } else {
+      coopEnterBtn?.classList.add("hidden");
+      if (coopReadyBtn) {
+        coopReadyBtn.classList.remove("hidden");
+        coopReadyBtn.classList.toggle("is-ready", coop.state.localReady);
+        coopReadyBtn.textContent = coop.state.localReady ? "READY ✓" : "READY";
+      }
+    }
+  }
+}
+
 const coop = createCoopClient({
   onStatus: updateCoopUI,
   onMessage: handleCoopMessage,
-  onPeerLeft: (id) => removeRemotePlayer(id),
-  onRosterChange: (list) => {
-    if (coopCountEl) coopCountEl.textContent = `${Math.max(1, list.length)} / 4`;
+  onPeerLeft: (id) => {
+    removeRemotePlayer(id);
+    if (coop.isHost()) publishHostRoom();
   },
+  onRosterChange: (list) => renderCoopRoster(list),
 });
 
 function localPlayerDisplayName() {
@@ -8084,7 +8172,7 @@ async function publishHostRoom() {
         hostName: localPlayerDisplayName(),
         playerCount: Math.max(1, coop.getRoster().length),
         maxPlayers: 4,
-        wave: currentWave,
+        wave: coop.state.started ? Math.max(1, currentWave) : 0,
       }),
     });
   } catch { /* ignore transient offline errors */ }
@@ -8125,12 +8213,16 @@ async function loadServerList() {
       const count = document.createElement("span");
       count.textContent = `${room.player_count || 1} / ${room.max_players || 4}`;
       const wave = document.createElement("span");
-      wave.textContent = room.wave > 0 ? `W${room.wave}` : "LOBBY";
+      wave.textContent = room.wave > 0 ? `W${room.wave}` : "---";
+      const statusBadge = document.createElement("em");
+      const statusLabel = room.status || (Number(room.player_count || 1) >= Number(room.max_players || 4) ? "FULL" : Number(room.wave || 0) > 0 ? "ONGOING" : "READY");
+      statusBadge.className = `server-status-badge status-${statusLabel.toLowerCase()}`;
+      statusBadge.textContent = statusLabel;
       const btn = document.createElement("button");
       btn.type = "button";
       const isCurrent = coop.isActive() && coop.state.code === room.code;
-      const isFull = Number(room.player_count || 1) >= Number(room.max_players || 4);
-      btn.textContent = isCurrent ? "JOINED" : isFull ? "FULL" : "JOIN";
+      const isFull = statusLabel === "FULL";
+      btn.textContent = isCurrent ? "IN ROOM" : isFull ? "FULL" : "JOIN";
       btn.disabled = isCurrent || isFull;
       btn.addEventListener("click", async () => {
         btn.disabled = true;
@@ -8144,7 +8236,7 @@ async function loadServerList() {
           btn.textContent = "JOIN";
         }
       });
-      li.append(nameWrap, host, count, wave, btn);
+      li.append(nameWrap, host, count, wave, statusBadge, btn);
       serverListEl.append(li);
     });
   } catch {
@@ -8175,7 +8267,20 @@ multiplayerBtn?.addEventListener("click", openMultiplayerLobby);
 coopBackBtn?.addEventListener("click", closeMultiplayerLobby);
 coopRefreshBtn?.addEventListener("click", loadServerList);
 
+coopReadyBtn?.addEventListener("click", () => {
+  if (!coop.isClient()) return;
+  coop.setReady(!coop.state.localReady);
+});
+
 coopEnterBtn?.addEventListener("click", () => {
+  if (coop.isHost()) {
+    if (!coop.state.started && !coop.allNonHostReady()) {
+      updateCoopUI("Wait for all players to click READY before starting.", "error", coop.state);
+      return;
+    }
+    coop.startMatch();
+    publishHostRoom();
+  }
   window.clearInterval(coopLobbyRefreshTimer);
   coopLobbyRefreshTimer = 0;
   multiplayerLobbyEl?.classList.add("hidden");
