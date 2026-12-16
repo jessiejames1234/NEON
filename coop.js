@@ -8,17 +8,6 @@ const PEER_CONFIG = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun.relay.metered.ca:80" },
-    {
-      urls: "turn:global.relay.metered.ca:80",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:global.relay.metered.ca:443?transport=tcp",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
   ],
 };
 
@@ -216,6 +205,11 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       });
 
       p.on("connection", wireHostConnection);
+      p.on("disconnected", () => {
+        if (state.mode === "host" && !p.destroyed) {
+          try { p.reconnect(); } catch { /* ignore */ }
+        }
+      });
 
       p.on("error", (err) => {
         window.clearTimeout(timer);
@@ -250,7 +244,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       p.on("open", (id) => {
         state.localId = id;
         emitStatus(`Connecting to host NEON-${code}...`, "info");
-        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true, serialization: "json" });
+        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true });
         hostConn = conn;
 
         conn.on("open", () => {
