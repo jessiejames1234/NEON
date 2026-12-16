@@ -101,7 +101,37 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     emitStatus(reason, "info");
   }
 
+  function attachConnDebug(label, conn) {
+    if (!conn) return;
+    console.info(`[CO-OP] ${label} DataConnection created -> peer=${conn.peer}`);
+    const hookPc = () => {
+      const pc = conn.peerConnection;
+      if (!pc || pc._coopLogged) return;
+      pc._coopLogged = true;
+      console.info(`[CO-OP] ${label} pc states: ice=${pc.iceConnectionState}, conn=${pc.connectionState}, gather=${pc.iceGatheringState}, sig=${pc.signalingState}`);
+      pc.addEventListener("iceconnectionstatechange", () => {
+        console.info(`[CO-OP] ${label} iceConnectionState -> ${pc.iceConnectionState}`);
+      });
+      pc.addEventListener("connectionstatechange", () => {
+        console.info(`[CO-OP] ${label} connectionState -> ${pc.connectionState}`);
+      });
+      pc.addEventListener("icegatheringstatechange", () => {
+        console.info(`[CO-OP] ${label} iceGatheringState -> ${pc.iceGatheringState}`);
+      });
+      pc.addEventListener("icecandidateerror", (ev) => {
+        console.warn(`[CO-OP] ${label} icecandidateerror:`, ev?.errorCode, ev?.errorText, ev?.url);
+      });
+    };
+    hookPc();
+    window.setTimeout(hookPc, 250);
+    window.setTimeout(hookPc, 1000);
+    conn.on("open", () => console.info(`[CO-OP] ${label} DataConnection OPEN`));
+    conn.on("close", () => console.info(`[CO-OP] ${label} DataConnection CLOSE`));
+    conn.on("error", (err) => console.error(`[CO-OP] ${label} DataConnection ERROR:`, err));
+  }
+
   function wireHostConnection(conn) {
+    attachConnDebug(`HOST<-${conn.peer}`, conn);
     conn.on("open", () => {
       if (clientConns.size >= MAX_PLAYERS - 1) {
         try { conn.send({ type: "room-full" }); } catch { /* ignore */ }
@@ -177,7 +207,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.localName = String(playerName || "HOST").trim().slice(0, 18) || "HOST";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(fullId, { debug: 0 });
+      const p = new Peer(fullId, { debug: 3 });
       peer = p;
       const timer = window.setTimeout(() => {
         leave("Timed out creating Co-op room.");
@@ -186,6 +216,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
 
       p.on("open", (id) => {
         window.clearTimeout(timer);
+        console.info(`[CO-OP] HOST peer OPEN -> id=${id}`);
         state.mode = "host";
         state.code = code;
         state.localId = id;
@@ -198,14 +229,19 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
         resolve(code);
       });
 
-      p.on("connection", wireHostConnection);
+      p.on("connection", (conn) => {
+        console.info(`[CO-OP] HOST received incoming connection from ${conn.peer}`);
+        wireHostConnection(conn);
+      });
       p.on("disconnected", () => {
+        console.warn(`[CO-OP] HOST disconnected from PeerJS signaling`);
         if (state.mode === "host" && !p.destroyed) {
           try { p.reconnect(); } catch { /* ignore */ }
         }
       });
 
       p.on("error", (err) => {
+        console.error(`[CO-OP] HOST peer ERROR:`, err?.type, err);
         window.clearTimeout(timer);
         const msg = err?.type === "unavailable-id"
           ? "Room code busy — try hosting again."
@@ -225,7 +261,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.localName = String(playerName || "PLAYER").trim().slice(0, 18) || "PLAYER";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(undefined, { debug: 0 });
+      const p = new Peer(undefined, { debug: 3 });
       peer = p;
       let settled = false;
       let stage = "signaling";
@@ -235,6 +271,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
         const msg = stage === "signaling"
           ? "Could not reach PeerJS signaling server."
           : `Host NEON-${code} did not respond (try refreshing host).`;
+        console.warn(`[CO-OP] CLIENT join TIMEOUT at stage=${stage} target=${PEER_PREFIX}${code}`);
         leave(msg);
         reject(new Error(msg));
       }, 15000);
@@ -242,9 +279,11 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       p.on("open", (id) => {
         state.localId = id;
         stage = "peer-connect";
+        console.info(`[CO-OP] CLIENT peer OPEN -> id=${id}, connecting to ${PEER_PREFIX}${code}`);
         emitStatus(`Connecting to host NEON-${code}...`, "info");
         const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: false });
         hostConn = conn;
+        attachConnDebug(`CLIENT->${PEER_PREFIX}${code}`, conn);
 
         conn.on("open", () => {
           if (settled) return;
@@ -305,6 +344,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       });
 
       p.on("error", (err) => {
+        console.error(`[CO-OP] CLIENT peer ERROR:`, err?.type, err);
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
