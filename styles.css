@@ -1235,3 +1235,37 @@ body:not(.play-mode) .squad-panel { display:none !important; }
 .coop-status { margin: 0; color: #83a8ad; font: 700 8px Inter, sans-serif; letter-spacing: .1em; }
 .coop-status.ok { color: #69e88d; }
 .coop-status.error { color: #ff6b7e; }
+
+.multiplayer-button { margin-top: 10px; min-height: 50px; border: 1px solid rgba(67, 244, 208, .55); color: #dffcf8; background: rgba(67, 244, 208, .12); }
+.multiplayer-button:hover { color: #041215; background: #43f4d0; border-color: #43f4d0; box-shadow: 0 12px 28px rgba(67, 244, 208, .22); }
+
+.lobby-panel { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; display: grid; gap: 14px; }
+.lobby-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.lobby-header h2 { margin: 4px 0 0; font-size: clamp(32px, 5vw, 48px); line-height: .95; }
+.lobby-header h2 span { color: var(--cyan); }
+.lobby-header-actions { display: flex; gap: 8px; }
+.lobby-secondary-btn { width: auto; min-height: 36px; padding: 0 14px; clip-path: none; font-size: 10px; border: 1px solid rgba(255, 255, 255, .2); color: #b7d2d4; background: rgba(255, 255, 255, .05); }
+.lobby-secondary-btn:hover { transform: none; color: #fff; border-color: var(--cyan); background: rgba(67, 244, 208, .14); }
+.lobby-create-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.lobby-create-row input { height: 42px; padding: 0 12px; border: 1px solid rgba(129, 204, 208, .3); background: #05111a; color: #eef8f7; font: 600 12px Inter, sans-serif; outline: 0; }
+.lobby-create-row input:focus { border-color: var(--cyan); }
+.lobby-create-btn { width: auto; min-height: 42px; padding: 0 18px; border: 1px solid rgba(255, 215, 106, .6); color: #161002; background: #ffd76a; font: 800 11px Inter, sans-serif; letter-spacing: .12em; clip-path: none; }
+.lobby-create-btn:hover { transform: none; background: #ffe48a; box-shadow: 0 0 20px rgba(255, 215, 106, .28); }
+.coop-active-bar .coop-enter-btn { border-color: rgba(105, 232, 141, .65); color: #05170b; background: #69e88d; }
+.coop-active-bar .coop-enter-btn:hover { background: #8bffad; color: #041208; }
+.server-list-head { display: grid; grid-template-columns: 1.4fr 1fr .65fr .55fr auto; gap: 10px; padding: 6px 10px; color: #67878a; font: 800 8px Inter, sans-serif; letter-spacing: .14em; border-bottom: 1px solid rgba(67, 244, 208, .22); }
+.server-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.server-list-empty { padding: 20px 12px; text-align: center; color: #7fa0a4; font: 700 10px Inter, sans-serif; letter-spacing: .1em; border: 1px dashed rgba(67, 244, 208, .22); background: rgba(5, 16, 24, .5); }
+.server-row { display: grid; grid-template-columns: 1.4fr 1fr .65fr .55fr auto; gap: 10px; align-items: center; padding: 9px 10px; background: rgba(8, 22, 34, .78); border: 1px solid rgba(67, 244, 208, .18); font: 700 11px Inter, sans-serif; color: #e2f5f4; }
+.server-row strong { display: block; color: #fff; font: 800 12px "Barlow Condensed", sans-serif; letter-spacing: .06em; }
+.server-row small { color: #ffd76a; font: 700 9px monospace; letter-spacing: .08em; }
+.server-row button { width: auto; min-height: 30px; padding: 0 12px; clip-path: none; font: 800 9px Inter, sans-serif; letter-spacing: .12em; border: 1px solid rgba(67, 244, 208, .55); color: #041215; background: #43f4d0; }
+.server-row button:disabled { opacity: .45; cursor: not-allowed; }
+
+.points-scoreboard { min-width: 210px; max-width: 245px; padding: 10px 12px; }
+.match-points-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 5px; }
+.match-points-row { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; padding: 5px 8px; background: rgba(6, 18, 28, .72); border: 1px solid rgba(67, 244, 208, .16); font: 700 11px "Barlow Condensed", sans-serif; letter-spacing: .05em; color: #d8f4f2; }
+.match-points-row.is-me { border-color: rgba(255, 215, 106, .5); background: rgba(255, 215, 106, .08); }
+.match-points-row span { color: #679094; font-size: 10px; }
+.match-points-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match-points-row b { color: #ffd76a; font: 900 12px monospace; }

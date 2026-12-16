@@ -227,8 +227,12 @@
           Survive 50 escalating enemy waves. Elites arrive every 5 waves, and the Outpost Core waits at wave 50.
         </p>
         <button id="play-button" type="button">
-          <span id="play-button-label">ENTER THE OUTPOST</span>
+          <span id="play-button-label">PLAY SOLO</span>
           <span class="arrow">→</span>
+        </button>
+        <button id="multiplayer-button" class="multiplayer-button" type="button">
+          <span>MULTIPLAYER</span>
+          <span class="arrow">⇄</span>
         </button>
         <button id="restart-button" class="restart-button hidden" type="button">
           <span>RESTART FROM WAVE 1</span>
@@ -244,20 +248,6 @@
         <button id="settings-button" class="settings-button" type="button" aria-pressed="false">
           <span>SETTINGS</span><small>AUDIO / VIDEO / NETWORK</small>
         </button>
-        <div class="coop-panel" aria-label="Co-op multiplayer">
-          <div class="coop-heading"><span>CO-OP SQUAD (FREE P2P)</span><strong id="coop-count">1 / 4</strong></div>
-          <div class="coop-actions">
-            <button id="coop-host-button" type="button">HOST ROOM</button>
-            <input id="coop-code-input" type="text" maxlength="9" placeholder="CODE (e.g. ABCD)" autocomplete="off" />
-            <button id="coop-join-button" type="button">JOIN</button>
-          </div>
-          <div id="coop-active-bar" class="coop-active-bar hidden">
-            <span>ROOM <strong id="coop-room-code">NEON-----</strong></span>
-            <button id="coop-copy-button" type="button">COPY</button>
-            <button id="coop-leave-button" type="button">LEAVE</button>
-          </div>
-          <p id="coop-status" class="coop-status">SOLO MODE — HOST OR JOIN TO FIGHT TOGETHER</p>
-        </div>
         <div class="menu-run-info">
           <span>MISSION</span><strong>NEON OUTPOST</strong>
           <span>THREAT</span><strong>50 WAVES</strong>
@@ -278,7 +268,6 @@
           <div><kbd>F</kbd><span>Take slot weapon</span></div>
           <div><kbd>1</kbd><span>Switch weapon</span></div>
           <div><kbd>C</kbd><span>1P / 3P camera</span></div>
-          <div><kbd>2 / 3</kbd><span>Attack / Protect squad</span></div>
           <div><kbd>R / M</kbd><span>Reload / Music</span></div>
           <div><kbd>V / - +</kbd><span>Volume toggle / level</span></div>
         </div>
@@ -384,18 +373,44 @@
       </section>
     </main>
 
-    <aside id="squad-panel" class="squad-panel hidden" aria-label="Captured enemy squad">
+    <div id="multiplayer-lobby" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
+      <section class="panel lobby-panel">
+        <div class="lobby-header">
+          <div>
+            <p class="eyebrow">CO-OP WAVE SURVIVAL // LIVE SERVERS</p>
+            <h2 id="lobby-title">SERVER <span>LOBBY</span></h2>
+          </div>
+          <div class="lobby-header-actions">
+            <button id="coop-refresh-button" class="lobby-secondary-btn" type="button">REFRESH &#8635;</button>
+            <button id="coop-back-button" class="lobby-secondary-btn" type="button">BACK</button>
+          </div>
+        </div>
+        <div class="lobby-create-row">
+          <input id="coop-server-name" type="text" maxlength="24" placeholder="Server name (optional)" autocomplete="off" />
+          <button id="coop-host-button" class="lobby-create-btn" type="button">CREATE SERVER +</button>
+        </div>
+        <div id="coop-active-bar" class="coop-active-bar hidden">
+          <span>IN SERVER <strong id="coop-room-code">NEON-----</strong> (<b id="coop-count">1 / 4</b>)</span>
+          <button id="coop-copy-button" type="button">COPY</button>
+          <button id="coop-enter-button" class="coop-enter-btn" type="button">PLAY →</button>
+          <button id="coop-leave-button" type="button">LEAVE</button>
+        </div>
+        <p id="coop-status" class="coop-status">SELECT A SERVER TO JOIN OR CREATE YOUR OWN</p>
+        <div class="server-list-head" aria-hidden="true">
+          <span>SERVER</span><span>HOST</span><span>PLAYERS</span><span>WAVE</span><span>ACTION</span>
+        </div>
+        <ol id="server-list" class="server-list" aria-live="polite">
+          <li class="server-list-empty">NO ACTIVE SERVERS — CLICK CREATE SERVER TO HOST ONE</li>
+        </ol>
+      </section>
+    </div>
+
+    <aside id="squad-panel" class="squad-panel points-scoreboard hidden" aria-label="Match player points">
       <div class="squad-heading">
-        <span>CAPTURED SQUAD</span>
-        <strong id="squad-count">0/5</strong>
+        <span>PLAYERS // POINTS</span>
+        <strong id="scoreboard-count">1</strong>
       </div>
-      <div class="squad-modes" role="group" aria-label="Squad behavior">
-        <button id="squad-attack" class="active" type="button" tabindex="-1">2 · ATTACK</button>
-        <button id="squad-protect" type="button" tabindex="-1">3 · PROTECT</button>
-      </div>
-      <p id="squad-mode-copy">Hunt enemies across the arena, then return.</p>
-      <div id="squad-list" class="squad-list"></div>
-      <small class="squad-manage">REMOVE MEMBERS AT THEIR LINKED MACHINE × BUTTON</small>
+      <ol id="match-points-list" class="match-points-list" aria-live="polite"></ol>
     </aside>
 
     <div id="complete" class="overlay hidden">

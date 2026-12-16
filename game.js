@@ -114,11 +114,11 @@ const tamedGodStateEl = document.querySelector("#tamed-god-state");
 const waveSelectEl = document.querySelector("#wave-select");
 const changeWaveButtonEl = document.querySelector("#change-wave-button");
 const squadPanelEl = document.querySelector("#squad-panel");
-const squadListEl = document.querySelector("#squad-list");
-const squadCountEl = document.querySelector("#squad-count");
-const squadAttackEl = document.querySelector("#squad-attack");
-const squadProtectEl = document.querySelector("#squad-protect");
-const squadModeCopyEl = document.querySelector("#squad-mode-copy");
+const squadListEl = document.querySelector("#match-points-list");
+const squadCountEl = document.querySelector("#scoreboard-count");
+const squadAttackEl = null;
+const squadProtectEl = null;
+const squadModeCopyEl = null;
 const volumeButtonEl = document.querySelector("#volume-button");
 const volumeStateEl = document.querySelector("#volume-state");
 const volumePercentageEl = document.querySelector("#volume-percentage");
@@ -4132,44 +4132,39 @@ function updateCarryTutorial(elapsed){
 }
 
 function renderSquadUI() {
-  squadListEl.replaceChildren();
-  squadCountEl.textContent=`${tamedEnemies.length}/5`;
-  for(const enemy of tamedEnemies){
-    const card=document.createElement("div"); card.className="squad-card";
-    const portrait=document.createElement("img"); portrait.className="squad-portrait"; portrait.alt=enemy.type.name; portrait.src=createEnemyPortrait(enemy);
-    const info=document.createElement("div"); info.className="squad-info";
-    const name=document.createElement("div"); name.className="squad-name"; name.textContent=enemy.type.name;
-    const state=document.createElement("div"); state.className="squad-state"; state.textContent="READY";
-    const health=document.createElement("div"); health.className="squad-health";
-    const fill=document.createElement("i"); fill.style.width="100%"; health.append(fill);
-    info.append(name,state,health);
-    const slot=document.createElement("span");slot.className="squad-slot";slot.textContent=`M${(enemy.machineSlot??0)+1}`;
-    card.append(portrait,info,slot); squadListEl.append(card);
-    enemy.squadCard={card,state,fill};
+  if (!squadListEl) return;
+  const rows = [
+    { name: localPlayerDisplayName(), points: runPoints, isMe: true },
+  ];
+  for (const avatar of remotePlayers.values()) {
+    rows.push({ name: avatar.name || "TEAMMATE", points: Number(avatar.points) || 0, isMe: false });
   }
+  rows.sort((a, b) => b.points - a.points);
+  squadListEl.replaceChildren();
+  if (squadCountEl) squadCountEl.textContent = String(rows.length);
+  rows.forEach((entry, idx) => {
+    const li = document.createElement("li");
+    li.className = `match-points-row${entry.isMe ? " is-me" : ""}`;
+    const rank = document.createElement("span");
+    rank.textContent = String(idx + 1);
+    const name = document.createElement("strong");
+    name.textContent = entry.isMe ? `${entry.name} (YOU)` : entry.name;
+    const pts = document.createElement("b");
+    pts.textContent = entry.points.toLocaleString();
+    li.append(rank, name, pts);
+    squadListEl.append(li);
+  });
 }
 
 function updateSquadUI(elapsed) {
   if (elapsed < squadUiAt) return;
-  squadUiAt=elapsed+.15;
-  for(const enemy of tamedEnemies){
-    if(!enemy.squadCard) continue;
-    const stunned=elapsed < (enemy.tamedStunnedUntil||0);
-    const repairPercent=stunned?Math.round(THREE.MathUtils.clamp(enemy.health/enemy.maxHealth,0,1)*100):100;
-    enemy.squadCard.card.classList.toggle("stunned",stunned);
-    enemy.squadCard.state.textContent=stunned ? `M${(enemy.machineSlot??0)+1} · REPAIR ${repairPercent}% · ${Math.max(0,Math.ceil(enemy.tamedStunnedUntil-elapsed))}S` : `M${(enemy.machineSlot??0)+1} · ${squadMode.toUpperCase()}`;
-    enemy.squadCard.fill.style.width=`${Math.max(0,enemy.health/enemy.maxHealth*100)}%`;
-  }
+  squadUiAt = elapsed + .25;
+  renderSquadUI();
 }
 
-function setSquadMode(mode) {
-  squadMode=mode;
-  squadAttackEl.classList.toggle("active",mode==="attack");
-  squadProtectEl.classList.toggle("active",mode==="protect");
-  mobileAttackEl.classList.toggle("active",mode==="attack");
-  mobileProtectEl.classList.toggle("active",mode==="protect");
-  squadModeCopyEl.textContent=mode==="attack" ? "Hunt enemies across the arena, then return." : "Stay near the player and engage nearby threats.";
-  statusEl.textContent=`Squad mode: ${mode}`;
+function setSquadMode() {
+  // Captured robots automatically stay in Attack mode (keys 2 & 3 removed).
+  squadMode = "attack";
 }
 
 function makeEnemyCapturable(enemy) {
@@ -6848,7 +6843,7 @@ function showGameplayUI() {
 function updateMenuState(){
   const resumable=currentWave>0&&!missionComplete&&!gameOver;
   restartButtonEl.classList.toggle("hidden",!resumable);
-  playButtonLabelEl.textContent=resumable?`RESUME WAVE ${currentWave}`:"ENTER THE OUTPOST";
+  playButtonLabelEl.textContent=resumable?`RESUME WAVE ${currentWave}`:"PLAY SOLO";
 }
 
 function setMenuSettingsOpen(open){
@@ -6942,8 +6937,6 @@ window.addEventListener("keydown", (event) => {
   if (event.code === "KeyE" && !event.repeat) captureNearestEnemy();
   if (event.code === "KeyF" && !event.repeat) takeSlotMachineWeapon();
   if ((event.code === "Digit1" || event.code === "Numpad1") && !event.repeat) switchWeapon();
-  if ((event.code === "Digit2" || event.code === "Numpad2") && !event.repeat) setSquadMode("attack");
-  if ((event.code === "Digit3" || event.code === "Numpad3") && !event.repeat) setSquadMode("protect");
   if (event.code === "Tab" && (introActive || enemyIntroActive) && !event.repeat) {
     event.preventDefault();
     if (introActive) finishIntroCinematic();
@@ -7827,13 +7820,20 @@ let _coopLastEnemySend = 0;
 
 const coopCountEl = document.querySelector("#coop-count");
 const coopHostBtn = document.querySelector("#coop-host-button");
-const coopJoinBtn = document.querySelector("#coop-join-button");
-const coopCodeInput = document.querySelector("#coop-code-input");
+const coopRefreshBtn = document.querySelector("#coop-refresh-button");
+const coopBackBtn = document.querySelector("#coop-back-button");
+const coopEnterBtn = document.querySelector("#coop-enter-button");
+const coopServerNameInput = document.querySelector("#coop-server-name");
 const coopActiveBar = document.querySelector("#coop-active-bar");
 const coopRoomCodeEl = document.querySelector("#coop-room-code");
 const coopCopyBtn = document.querySelector("#coop-copy-button");
 const coopLeaveBtn = document.querySelector("#coop-leave-button");
 const coopStatusEl = document.querySelector("#coop-status");
+const multiplayerBtn = document.querySelector("#multiplayer-button");
+const multiplayerLobbyEl = document.querySelector("#multiplayer-lobby");
+const serverListEl = document.querySelector("#server-list");
+let coopHeartbeatTimer = 0;
+let coopLobbyRefreshTimer = 0;
 
 function createNameplateSprite(name, hexColor = "#43f4d0") {
   const c = document.createElement("canvas");
@@ -7962,6 +7962,8 @@ function handleCoopMessage(msg) {
     avatar.targetPitch = msg.pitch || 0;
     avatar.walking = Boolean(msg.walking);
     avatar.airborne = Boolean(msg.airborne);
+    if (typeof msg.points === "number") avatar.points = msg.points;
+    if (msg.name) avatar.name = msg.name;
     if (msg.weaponColor) avatar.gunAccent.color.setHex(msg.weaponColor);
     return;
   }
@@ -8064,30 +8066,135 @@ function localPlayerDisplayName() {
   return window.neonAuth?.user?.username || "GUEST";
 }
 
+function stopRoomHeartbeat() {
+  window.clearInterval(coopHeartbeatTimer);
+  coopHeartbeatTimer = 0;
+}
+
+async function publishHostRoom() {
+  if (!coop.isHost() || !coop.state.code) return;
+  const customName = coopServerNameInput?.value.trim() || `${localPlayerDisplayName()}'s Server`;
+  try {
+    await fetch("/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: coop.state.code,
+        name: customName,
+        hostName: localPlayerDisplayName(),
+        playerCount: Math.max(1, coop.getRoster().length),
+        maxPlayers: 4,
+        wave: currentWave,
+      }),
+    });
+  } catch { /* ignore transient offline errors */ }
+}
+
+async function removeHostRoom(code) {
+  if (!code) return;
+  try {
+    await fetch(`/api/rooms?code=${encodeURIComponent(code)}`, { method: "DELETE" });
+  } catch { /* ignore */ }
+}
+
+async function loadServerList() {
+  if (!serverListEl) return;
+  try {
+    const res = await fetch("/api/rooms", { cache: "no-store" });
+    const data = await res.json();
+    const rooms = Array.isArray(data.rooms) ? data.rooms : [];
+    serverListEl.replaceChildren();
+    if (rooms.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "server-list-empty";
+      empty.textContent = "NO ACTIVE SERVERS — CLICK CREATE SERVER TO HOST ONE";
+      serverListEl.append(empty);
+      return;
+    }
+    rooms.forEach((room) => {
+      const li = document.createElement("li");
+      li.className = "server-row";
+      const nameWrap = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = room.name || `OUTPOST-${room.code}`;
+      const code = document.createElement("small");
+      code.textContent = `NEON-${room.code}`;
+      nameWrap.append(title, code);
+      const host = document.createElement("span");
+      host.textContent = room.host_name || "HOST";
+      const count = document.createElement("span");
+      count.textContent = `${room.player_count || 1} / ${room.max_players || 4}`;
+      const wave = document.createElement("span");
+      wave.textContent = room.wave > 0 ? `W${room.wave}` : "LOBBY";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCurrent = coop.isActive() && coop.state.code === room.code;
+      const isFull = Number(room.player_count || 1) >= Number(room.max_players || 4);
+      btn.textContent = isCurrent ? "JOINED" : isFull ? "FULL" : "JOIN";
+      btn.disabled = isCurrent || isFull;
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "...";
+        try {
+          await coop.joinRoom(room.code, localPlayerDisplayName());
+          loadServerList();
+        } catch (err) {
+          updateCoopUI(err.message || "Could not join server.", "error", coop.state);
+          btn.disabled = false;
+          btn.textContent = "JOIN";
+        }
+      });
+      li.append(nameWrap, host, count, wave, btn);
+      serverListEl.append(li);
+    });
+  } catch {
+    serverListEl.replaceChildren();
+    const empty = document.createElement("li");
+    empty.className = "server-list-empty";
+    empty.textContent = "COULD NOT LOAD SERVER LIST — TRY REFRESH";
+    serverListEl.append(empty);
+  }
+}
+
+function openMultiplayerLobby() {
+  menu.classList.add("hidden");
+  multiplayerLobbyEl?.classList.remove("hidden");
+  loadServerList();
+  window.clearInterval(coopLobbyRefreshTimer);
+  coopLobbyRefreshTimer = window.setInterval(loadServerList, 8000);
+}
+
+function closeMultiplayerLobby() {
+  window.clearInterval(coopLobbyRefreshTimer);
+  coopLobbyRefreshTimer = 0;
+  multiplayerLobbyEl?.classList.add("hidden");
+  menu.classList.remove("hidden");
+}
+
+multiplayerBtn?.addEventListener("click", openMultiplayerLobby);
+coopBackBtn?.addEventListener("click", closeMultiplayerLobby);
+coopRefreshBtn?.addEventListener("click", loadServerList);
+
+coopEnterBtn?.addEventListener("click", () => {
+  window.clearInterval(coopLobbyRefreshTimer);
+  coopLobbyRefreshTimer = 0;
+  multiplayerLobbyEl?.classList.add("hidden");
+  initAudio();
+  startGameInput();
+});
+
 coopHostBtn?.addEventListener("click", async () => {
   coopHostBtn.disabled = true;
   try {
     await coop.hostRoom(localPlayerDisplayName());
+    await publishHostRoom();
+    stopRoomHeartbeat();
+    coopHeartbeatTimer = window.setInterval(publishHostRoom, 15000);
+    loadServerList();
   } catch (err) {
-    updateCoopUI(err.message || "Could not host room.", "error", coop.state);
+    updateCoopUI(err.message || "Could not create server.", "error", coop.state);
   } finally {
     coopHostBtn.disabled = false;
-  }
-});
-
-coopJoinBtn?.addEventListener("click", async () => {
-  const code = coopCodeInput?.value.trim() || "";
-  if (!code) {
-    updateCoopUI("Enter a room code first (e.g. ABCD).", "error", coop.state);
-    return;
-  }
-  coopJoinBtn.disabled = true;
-  try {
-    await coop.joinRoom(code, localPlayerDisplayName());
-  } catch (err) {
-    updateCoopUI(err.message || "Could not join room.", "error", coop.state);
-  } finally {
-    coopJoinBtn.disabled = false;
   }
 });
 
@@ -8098,10 +8205,24 @@ coopCopyBtn?.addEventListener("click", () => {
   }).catch(() => {});
 });
 
-coopLeaveBtn?.addEventListener("click", () => {
+coopLeaveBtn?.addEventListener("click", async () => {
+  const wasHost = coop.isHost();
+  const oldCode = coop.state.code;
+  stopRoomHeartbeat();
   for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
   clearRemoteEnemies();
-  coop.leave("Returned to Solo mode.");
+  coop.leave("Left server — returned to lobby.");
+  if (wasHost && oldCode) await removeHostRoom(oldCode);
+  loadServerList();
+});
+
+window.addEventListener("beforeunload", () => {
+  if (coop?.isHost() && coop.state.code) {
+    navigator.sendBeacon?.(
+      "/api/rooms",
+      new Blob([JSON.stringify({ action: "delete", code: coop.state.code })], { type: "application/json" })
+    );
+  }
 });
 
 function _lerpAngle(current, target, alpha) {
@@ -8167,6 +8288,7 @@ function updateCoop(delta, elapsed) {
       yaw: +yaw.toFixed(3),
       pitch: +camera.rotation.x.toFixed(3),
       weaponColor: activeWeapon().color,
+      points: runPoints,
       walking: moving,
       airborne: !canJump && !noClipMode,
     });
