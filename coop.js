@@ -4,12 +4,6 @@
 const PEER_PREFIX = "neon-outpost-coop-";
 const PEERJS_CDN = "https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js";
 const MAX_PLAYERS = 4;
-const PEER_CONFIG = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
 
 let peerLoadPromise = null;
 
@@ -183,7 +177,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.localName = String(playerName || "HOST").trim().slice(0, 18) || "HOST";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(fullId, { debug: 0, config: PEER_CONFIG });
+      const p = new Peer(fullId, { debug: 0 });
       peer = p;
       const timer = window.setTimeout(() => {
         leave("Timed out creating Co-op room.");
@@ -231,20 +225,25 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.localName = String(playerName || "PLAYER").trim().slice(0, 18) || "PLAYER";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(undefined, { debug: 0, config: PEER_CONFIG });
+      const p = new Peer(undefined, { debug: 0 });
       peer = p;
       let settled = false;
+      let stage = "signaling";
       const timer = window.setTimeout(() => {
         if (settled) return;
         settled = true;
-        leave(`Could not reach room NEON-${code}.`);
-        reject(new Error("Connection timed out."));
-      }, 18000);
+        const msg = stage === "signaling"
+          ? "Could not reach PeerJS signaling server."
+          : `Host NEON-${code} did not respond (try refreshing host).`;
+        leave(msg);
+        reject(new Error(msg));
+      }, 15000);
 
       p.on("open", (id) => {
         state.localId = id;
+        stage = "peer-connect";
         emitStatus(`Connecting to host NEON-${code}...`, "info");
-        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true });
+        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: false });
         hostConn = conn;
 
         conn.on("open", () => {
