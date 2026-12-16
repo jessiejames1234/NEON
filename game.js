@@ -8422,7 +8422,6 @@ function updateCoop(delta, elapsed) {
 }
 
 function animate() {
-  if (document.hidden && !coop?.isActive()) { clock.getDelta(); return; }
   renderFrame+=1;
   const rawDelta = Math.min(clock.getDelta(), 0.05);
   const delta = enemyIntroActive ? rawDelta * 0.1 : rawDelta;
@@ -8436,8 +8435,7 @@ function animate() {
       }
     }
   }
-  const inCoopWorld = coop?.isActive() && currentWave > 0;
-  const worldRunning = (gameplayActive() || inCoopWorld) && !missionComplete && !gameOver && !introActive;
+  const worldRunning = (gameplayActive() || currentWave > 0) && !missionComplete && !gameOver && !introActive;
   if (worldRunning) {
     if (gameplayActive() && firingHeld && !enemyIntroActive) shoot();
     if (gameplayActive() && !enemyIntroActive) movePlayer(delta);
@@ -8573,6 +8571,7 @@ function animate() {
     }
   }
 
+  if (document.hidden) return;
   // Render from over-the-shoulder 3P offset without altering true player eye position for AI/physics!
   if (thirdPersonMode && gameplayActive() && !deathAnimationActive) {
     _tpCamSavedPos.copy(camera.position);
@@ -8594,3 +8593,7 @@ function animate() {
 }
 
 renderer.setAnimationLoop(animate);
+// Keep simulation & Co-op sync ticking even when browser throttles requestAnimationFrame in hidden/minimized tabs.
+window.setInterval(() => {
+  if (document.hidden && (currentWave > 0 || coop?.isActive())) animate();
+}, 50);
