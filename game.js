@@ -8422,7 +8422,7 @@ function updateCoop(delta, elapsed) {
 }
 
 function animate() {
-  if (document.hidden) { clock.getDelta(); return; }
+  if (document.hidden && !coop?.isActive()) { clock.getDelta(); return; }
   renderFrame+=1;
   const rawDelta = Math.min(clock.getDelta(), 0.05);
   const delta = enemyIntroActive ? rawDelta * 0.1 : rawDelta;
