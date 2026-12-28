@@ -32,12 +32,19 @@ function cleanInt(value, min, max, fallback = min) {
   return Math.min(max, Math.max(min, Math.floor(num)));
 }
 
+async function ensureRoomMapColumn(db) {
+  try {
+    await db.prepare("ALTER TABLE coop_rooms ADD COLUMN map_id TEXT NOT NULL DEFAULT 'orbital'").run();
+  } catch { /* column already exists */ }
+}
+
 export async function onRequestGet({ env }) {
   try {
+    await ensureRoomMapColumn(env.LEADERBOARD_DB);
     const cutoff = Math.floor(Date.now() / 1000) - ROOM_TTL_SECONDS;
     await env.LEADERBOARD_DB.prepare("DELETE FROM coop_rooms WHERE updated_at < ?1").bind(cutoff).run();
     const result = await env.LEADERBOARD_DB.prepare(`
-      SELECT code, name, host_name, player_count, max_players, wave, updated_at
+      SELECT code, name, host_name, map_id, player_count, max_players, wave, updated_at
       FROM coop_rooms
       WHERE updated_at >= ?1
       ORDER BY updated_at DESC
@@ -47,7 +54,8 @@ export async function onRequestGet({ env }) {
       const count = Number(room.player_count || 1);
       const max = Number(room.max_players || 4);
       const status = count >= max ? "FULL" : Number(room.wave || 0) > 0 ? "ONGOING" : "READY";
-      return { ...room, status };
+      const map_id = room.map_id === "beach" ? "beach" : "orbital";
+      return { ...room, map_id, status };
     });
     return json({ rooms });
   } catch (error) {
@@ -79,23 +87,26 @@ export async function onRequestPost({ request, env }) {
 
   const name = cleanText(body.name, `OUTPOST-${code}`, 28);
   const hostName = cleanText(body.hostName, "HOST", 20);
+  const mapId = body.mapId === "beach" ? "beach" : "orbital";
   const playerCount = cleanInt(body.playerCount, 1, 4, 1);
   const maxPlayers = cleanInt(body.maxPlayers, 2, 4, 4);
   const wave = cleanInt(body.wave, 0, 50, 0);
   const now = Math.floor(Date.now() / 1000);
 
   try {
+    await ensureRoomMapColumn(env.LEADERBOARD_DB);
     await env.LEADERBOARD_DB.prepare(`
-      INSERT INTO coop_rooms (code, name, host_name, player_count, max_players, wave, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      INSERT INTO coop_rooms (code, name, host_name, map_id, player_count, max_players, wave, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
       ON CONFLICT(code) DO UPDATE SET
         name = excluded.name,
         host_name = excluded.host_name,
+        map_id = excluded.map_id,
         player_count = excluded.player_count,
         max_players = excluded.max_players,
         wave = excluded.wave,
         updated_at = excluded.updated_at
-    `).bind(code, name, hostName, playerCount, maxPlayers, wave, now).run();
+    `).bind(code, name, hostName, mapId, playerCount, maxPlayers, wave, now).run();
     return json({ success: true, code });
   } catch (error) {
     console.error("Unable to save coop room", error);

@@ -57,3 +57,16 @@ CREATE TABLE IF NOT EXISTS coop_rooms (
 );
 
 CREATE INDEX IF NOT EXISTS coop_rooms_updated_index ON coop_rooms(updated_at);
+
+CREATE TABLE IF NOT EXISTS login_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL,
+    ip_address TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    logged_in_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS login_logs_time_index ON login_logs(logged_in_at);

@@ -59,6 +59,7 @@
         <small id="weapon-slot-hint" class="weapon-slot-hint">SLOT 1 · ROLL AT AUX PLATFORM</small>
       </div>
       <div id="crosshair" aria-hidden="true"></div>
+      <div id="hit-marker" class="hit-marker" aria-hidden="true"></div>
       <div id="ammo-warning" class="ammo-warning hidden" role="alert">MAGAZINE EMPTY <span>PRESS R TO RELOAD</span></div>
       <div id="enemy-intro-card" class="enemy-intro-card hidden" aria-live="assertive">
         <div class="enemy-intro-eyebrow">
@@ -226,6 +227,10 @@
         <p class="intro">
           Survive 50 escalating enemy waves. Elites arrive every 5 waves, and the Outpost Core waits at wave 50.
         </p>
+        <div id="solo-map-picker" class="map-picker" role="group" aria-label="Select arena map">
+          <button class="map-chip active" type="button" data-map="orbital" aria-pressed="true">ORBITAL STATION</button>
+          <button class="map-chip" type="button" data-map="beach" aria-pressed="false">TROPICAL BEACH</button>
+        </div>
         <button id="play-button" type="button">
           <span id="play-button-label">PLAY SOLO</span>
           <span class="arrow">→</span>
@@ -387,11 +392,15 @@
         </div>
         <div class="lobby-create-row">
           <input id="coop-server-name" type="text" maxlength="24" placeholder="Server name (optional)" autocomplete="off" />
+          <select id="coop-map-select" class="lobby-map-select" aria-label="Select server map">
+            <option value="orbital">ORBITAL STATION</option>
+            <option value="beach">TROPICAL BEACH</option>
+          </select>
           <button id="coop-host-button" class="lobby-create-btn" type="button">CREATE SERVER +</button>
         </div>
         <div id="coop-active-bar" class="coop-room-view hidden">
           <div class="coop-room-head">
-            <span>SERVER <strong id="coop-room-code">NEON-----</strong> · <b id="coop-count">1 / 4</b></span>
+            <span>SERVER <strong id="coop-room-code">NEON-----</strong> · <b id="coop-count">1 / 4</b> · <em id="coop-room-map" class="server-map-badge">ORBITAL</em></span>
             <em id="coop-room-status" class="server-status-badge status-ready">READY</em>
           </div>
           <ol id="coop-roster-list" class="coop-roster-list"></ol>
@@ -404,7 +413,7 @@
         </div>
         <p id="coop-status" class="coop-status">SELECT A SERVER TO JOIN OR CREATE YOUR OWN</p>
         <div class="server-list-head" aria-hidden="true">
-          <span>SERVER</span><span>HOST</span><span>PLAYERS</span><span>WAVE</span><span>STATUS</span><span>ACTION</span>
+          <span>SERVER</span><span>HOST</span><span>MAP</span><span>PLAYERS</span><span>WAVE</span><span>STATUS</span><span>ACTION</span>
         </div>
         <ol id="server-list" class="server-list" aria-live="polite">
           <li class="server-list-empty">NO ACTIVE SERVERS — CLICK CREATE SERVER TO HOST ONE</li>

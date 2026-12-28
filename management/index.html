@@ -40,6 +40,7 @@
           <article><span>ACTIVE USERS</span><strong id="active-users">0</strong></article>
           <article><span>STAFF ACCOUNTS</span><strong id="staff-users">0</strong></article>
           <article><span>RECORDED SCORES</span><strong id="total-scores">0</strong></article>
+          <article><span>LOGIN RECORDS</span><strong id="total-logins">0</strong></article>
         </section>
 
         <p id="management-message" class="management-message" role="status" aria-live="polite"></p>
@@ -47,6 +48,7 @@
         <div class="management-switch" role="tablist" aria-label="Management view">
           <button id="users-view-button" class="active" type="button" role="tab" aria-selected="true" aria-controls="users-panel">USER MANAGEMENT</button>
           <button id="scores-view-button" type="button" role="tab" aria-selected="false" aria-controls="scores-panel">SCORE MANAGEMENT</button>
+          <button id="logins-view-button" type="button" role="tab" aria-selected="false" aria-controls="logins-panel">LOGIN HISTORY</button>
         </div>
 
         <section id="users-panel" class="data-panel" role="tabpanel" aria-labelledby="users-view-button">
@@ -88,6 +90,27 @@
             <button id="scores-previous" type="button" aria-label="Previous scores page">&#8592;</button>
             <span id="scores-page">PAGE 1 / 1</span>
             <button id="scores-next" type="button" aria-label="Next scores page">&#8594;</button>
+          </footer>
+        </section>
+
+        <section id="logins-panel" class="data-panel login-panel hidden" role="tabpanel" aria-labelledby="logins-view-button">
+          <div class="panel-heading">
+            <div><span>ACCESS AUDIT LOG</span><h2>LOGIN HISTORY</h2></div>
+            <div class="panel-tools">
+              <label><span>FILTER LOGINS</span><input id="logins-filter" type="search" placeholder="Username, email, role, device, IP..." autocomplete="off" /></label>
+              <b id="logins-count">0 RECORDS</b>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>#</th><th>USERNAME</th><th>EMAIL</th><th>ROLE</th><th>DEVICE / BROWSER</th><th>IP ADDRESS</th><th>LOGGED IN AT</th></tr></thead>
+              <tbody id="logins-table"></tbody>
+            </table>
+          </div>
+          <footer class="table-pagination">
+            <button id="logins-previous" type="button" aria-label="Previous login history page">&#8592;</button>
+            <span id="logins-page">PAGE 1 / 1</span>
+            <button id="logins-next" type="button" aria-label="Next login history page">&#8594;</button>
           </footer>
         </section>
       </div>

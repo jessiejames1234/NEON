@@ -6,6 +6,7 @@ const managementMessage = document.querySelector("#management-message");
 const refreshButton = document.querySelector("#refresh-management");
 const usersTable = document.querySelector("#users-table");
 const scoresTable = document.querySelector("#scores-table");
+const loginsTable = document.querySelector("#logins-table");
 const editModal = document.querySelector("#edit-modal");
 const editModalTitle = document.querySelector("#edit-modal-title");
 const editForm = document.querySelector("#edit-form");
@@ -20,14 +21,17 @@ const confirmTargetUsername = document.querySelector("#confirm-target-username")
 const confirmUsernameHint = document.querySelector("#confirm-username-hint");
 const usersPanel = document.querySelector("#users-panel");
 const scoresPanel = document.querySelector("#scores-panel");
+const loginsPanel = document.querySelector("#logins-panel");
 const usersViewButton = document.querySelector("#users-view-button");
 const scoresViewButton = document.querySelector("#scores-view-button");
+const loginsViewButton = document.querySelector("#logins-view-button");
 const usersFilter = document.querySelector("#users-filter");
 const scoresFilter = document.querySelector("#scores-filter");
+const loginsFilter = document.querySelector("#logins-filter");
 const actionDropdown = document.querySelector("#action-dropdown");
 
-const records = { users: [], scores: [] };
-const tableState = { usersPage: 1, scoresPage: 1, activeView: "users" };
+const records = { users: [], scores: [], logins: [] };
+const tableState = { usersPage: 1, scoresPage: 1, loginsPage: 1, activeView: "users" };
 const PAGE_SIZE = 10;
 let editing = null;
 let activeActionToggle = null;
@@ -162,8 +166,40 @@ function filteredScores() {
     .some((value) => String(value ?? "").toLowerCase().includes(filter)));
 }
 
+function formatDevice(userAgent) {
+  const ua = String(userAgent || "");
+  if (!ua) return "Unknown";
+  const browser = /Edg\//i.test(ua) ? "Edge"
+    : /OPR\/|Opera/i.test(ua) ? "Opera"
+      : /Chrome\//i.test(ua) && !/Chromium/i.test(ua) ? "Chrome"
+        : /Firefox\//i.test(ua) ? "Firefox"
+          : /Safari\//i.test(ua) && !/Chrome/i.test(ua) ? "Safari"
+            : "Browser";
+  const os = /Windows/i.test(ua) ? "Windows"
+    : /Android/i.test(ua) ? "Android"
+      : /iPhone|iPad|iPod/i.test(ua) ? "iOS"
+        : /Mac OS X|Macintosh/i.test(ua) ? "macOS"
+          : /Linux/i.test(ua) ? "Linux"
+            : "Device";
+  return `${browser} · ${os}`;
+}
+
+function filteredLogins() {
+  const filter = loginsFilter.value.trim().toLowerCase();
+  if (!filter) return records.logins;
+  return records.logins.filter((entry) => [
+    entry.username,
+    entry.email,
+    entry.role,
+    entry.ip_address || "localhost",
+    formatDevice(entry.user_agent),
+    entry.user_agent,
+    formatDate(entry.logged_in_at),
+  ].some((value) => String(value ?? "").toLowerCase().includes(filter)));
+}
+
 function updatePagination(entity, totalRecords, totalPages, currentPage) {
-  const prefix = entity === "users" ? "users" : "scores";
+  const prefix = entity === "users" ? "users" : entity === "logins" ? "logins" : "scores";
   setText(`#${prefix}-page`, `PAGE ${currentPage} / ${totalPages}`);
   setText(`#${prefix}-count`, `${totalRecords} RECORD${totalRecords === 1 ? "" : "S"}`);
   document.querySelector(`#${prefix}-previous`).disabled = currentPage <= 1;
@@ -233,11 +269,46 @@ function renderScores() {
   });
 }
 
+function renderLogins() {
+  closeActionDropdown();
+  const logins = filteredLogins();
+  const totalPages = Math.max(1, Math.ceil(logins.length / PAGE_SIZE));
+  tableState.loginsPage = Math.min(tableState.loginsPage, totalPages);
+  const start = (tableState.loginsPage - 1) * PAGE_SIZE;
+  const pageLogins = logins.slice(start, start + PAGE_SIZE);
+  loginsTable.replaceChildren();
+  updatePagination("logins", logins.length, totalPages, tableState.loginsPage);
+  if (!pageLogins.length) {
+    loginsTable.append(emptyRow(7, "NO LOGIN RECORDS FOUND"));
+    return;
+  }
+  pageLogins.forEach((entry, index) => {
+    const row = document.createElement("tr");
+    const roleCell = document.createElement("td");
+    roleCell.append(badge(entry.role, "role"));
+    const deviceCell = cell(formatDevice(entry.user_agent));
+    if (entry.user_agent) deviceCell.title = entry.user_agent;
+    const ipText = entry.ip_address ? entry.ip_address : "LOCALHOST";
+    row.append(
+      cell(String(start + index + 1), "rank numeric"),
+      cell(entry.username || "---", "username"),
+      cell(entry.email || "---"),
+      roleCell,
+      deviceCell,
+      cell(ipText, "mono numeric"),
+      cell(formatDate(entry.logged_in_at), "numeric"),
+    );
+    loginsTable.append(row);
+  });
+}
+
 function renderOverview(payload) {
   const users = Array.isArray(payload.users) ? payload.users : [];
   const scores = Array.isArray(payload.scores) ? payload.scores : [];
+  const logins = Array.isArray(payload.logins) ? payload.logins : [];
   records.users = users;
   records.scores = scores;
+  records.logins = logins;
   managerRole = String(payload.manager?.role || "").toLowerCase();
   const activeUsers = users.filter((user) => user.status === "active").length;
   const staffUsers = users.filter((user) => user.role === "admin" || user.role === "owner").length;
@@ -248,8 +319,10 @@ function renderOverview(payload) {
   setText("#active-users", activeUsers.toLocaleString());
   setText("#staff-users", staffUsers.toLocaleString());
   setText("#total-scores", scores.length.toLocaleString());
+  setText("#total-logins", logins.length.toLocaleString());
   renderUsers();
   renderScores();
+  renderLogins();
 }
 
 async function requestJson(url) {
@@ -399,17 +472,20 @@ async function handleActionButton(button) {
 }
 
 function switchManagementView(view) {
-  const showingUsers = view === "users";
-  tableState.activeView = showingUsers ? "users" : "scores";
-  setText("#management-view-title", showingUsers ? "USER" : "SCORE");
-  usersPanel.classList.toggle("hidden", !showingUsers);
-  scoresPanel.classList.toggle("hidden", showingUsers);
-  usersViewButton.classList.toggle("active", showingUsers);
-  scoresViewButton.classList.toggle("active", !showingUsers);
-  usersViewButton.setAttribute("aria-selected", String(showingUsers));
-  scoresViewButton.setAttribute("aria-selected", String(!showingUsers));
+  const active = view === "scores" ? "scores" : view === "logins" ? "logins" : "users";
+  tableState.activeView = active;
+  setText("#management-view-title", active === "users" ? "USER" : active === "scores" ? "SCORE" : "LOGIN");
+  usersPanel.classList.toggle("hidden", active !== "users");
+  scoresPanel.classList.toggle("hidden", active !== "scores");
+  loginsPanel.classList.toggle("hidden", active !== "logins");
+  usersViewButton.classList.toggle("active", active === "users");
+  scoresViewButton.classList.toggle("active", active === "scores");
+  loginsViewButton.classList.toggle("active", active === "logins");
+  usersViewButton.setAttribute("aria-selected", String(active === "users"));
+  scoresViewButton.setAttribute("aria-selected", String(active === "scores"));
+  loginsViewButton.setAttribute("aria-selected", String(active === "logins"));
   closeActionDropdown();
-  (showingUsers ? usersFilter : scoresFilter).focus();
+  (active === "users" ? usersFilter : active === "scores" ? scoresFilter : loginsFilter).focus();
 }
 
 async function loadManagement() {
@@ -441,6 +517,7 @@ async function loadManagement() {
 refreshButton.addEventListener("click", loadManagement);
 usersViewButton.addEventListener("click", () => switchManagementView("users"));
 scoresViewButton.addEventListener("click", () => switchManagementView("scores"));
+loginsViewButton.addEventListener("click", () => switchManagementView("logins"));
 usersFilter.addEventListener("input", () => {
   tableState.usersPage = 1;
   renderUsers();
@@ -448,6 +525,10 @@ usersFilter.addEventListener("input", () => {
 scoresFilter.addEventListener("input", () => {
   tableState.scoresPage = 1;
   renderScores();
+});
+loginsFilter.addEventListener("input", () => {
+  tableState.loginsPage = 1;
+  renderLogins();
 });
 document.querySelector("#users-previous").addEventListener("click", () => {
   tableState.usersPage = Math.max(1, tableState.usersPage - 1);
@@ -464,6 +545,14 @@ document.querySelector("#scores-previous").addEventListener("click", () => {
 document.querySelector("#scores-next").addEventListener("click", () => {
   tableState.scoresPage += 1;
   renderScores();
+});
+document.querySelector("#logins-previous").addEventListener("click", () => {
+  tableState.loginsPage = Math.max(1, tableState.loginsPage - 1);
+  renderLogins();
+});
+document.querySelector("#logins-next").addEventListener("click", () => {
+  tableState.loginsPage += 1;
+  renderLogins();
 });
 actionDropdown.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");

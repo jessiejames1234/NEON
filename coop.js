@@ -57,6 +57,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     connected: false,
     started: false,
     localReady: false,
+    mapId: "orbital",
   };
 
   function emitStatus(text, tone = "info") {
@@ -97,6 +98,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.connected = false;
     state.started = false;
     state.localReady = false;
+    state.mapId = "orbital";
     emitRoster();
     emitStatus(reason, "info");
   }
@@ -156,10 +158,11 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
             type: "welcome",
             code: state.code,
             started: state.started,
+            mapId: state.mapId,
             roster: Array.from(roster.values()),
           });
         } catch { /* ignore */ }
-        broadcast({ type: "roster", started: state.started, roster: Array.from(roster.values()) }, conn.peer);
+        broadcast({ type: "roster", started: state.started, mapId: state.mapId, roster: Array.from(roster.values()) }, conn.peer);
         onMessage?.({ type: "peer-joined", id: conn.peer, name: safeName });
         return;
       }
@@ -198,13 +201,14 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     conn.on("error", handleClose);
   }
 
-  async function hostRoom(playerName = "HOST") {
+  async function hostRoom(playerName = "HOST", mapId = "orbital") {
     leave();
     emitStatus("Loading PeerJS...", "info");
     const Peer = await loadPeerJS();
     const code = generateRoomCode();
     const fullId = `${PEER_PREFIX}${code}`;
     state.localName = String(playerName || "HOST").trim().slice(0, 18) || "HOST";
+    const safeMap = mapId === "beach" ? "beach" : "orbital";
 
     return new Promise((resolve, reject) => {
       const p = new Peer(fullId, { debug: 3 });
@@ -223,6 +227,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
         state.connected = true;
         state.started = false;
         state.localReady = true;
+        state.mapId = safeMap;
         roster.set(id, { id, name: state.localName, isHost: true, ready: true });
         emitRoster();
         emitStatus(`HOSTING NEON-${code} (1/${MAX_PLAYERS})`, "ok");
@@ -310,12 +315,17 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
           }
           if (data.type === "match-start") {
             state.started = true;
+            if (data.mapId) state.mapId = data.mapId === "beach" ? "beach" : "orbital";
             emitRoster();
-            onMessage?.({ type: "match-start" });
+            onMessage?.({ type: "match-start", mapId: state.mapId });
             return;
           }
           if (data.type === "welcome" || data.type === "roster") {
             if (typeof data.started === "boolean") state.started = data.started;
+            if (data.mapId) {
+              state.mapId = data.mapId === "beach" ? "beach" : "orbital";
+              onMessage?.({ type: "map-sync", mapId: state.mapId });
+            }
             roster.clear();
             (data.roster || []).forEach((m) => roster.set(m.id, m));
             emitRoster();
@@ -379,8 +389,8 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     if (state.mode !== "host") return false;
     state.started = true;
     emitRoster();
-    broadcast({ type: "match-start" });
-    broadcast({ type: "roster", started: true, roster: Array.from(roster.values()) });
+    broadcast({ type: "match-start", mapId: state.mapId });
+    broadcast({ type: "roster", started: true, mapId: state.mapId, roster: Array.from(roster.values()) });
     return true;
   }
 

@@ -98,7 +98,53 @@ export async function onRequestGet({ request, env }) {
     const manager = await getManager(request, env);
     if (!manager) return json({ error: "Management access required." }, 403);
 
-    const [usersResult, scoresResult] = await Promise.all([
+    await env.LEADERBOARD_DB.prepare(`
+      CREATE TABLE IF NOT EXISTS login_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        ip_address TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT '',
+        logged_in_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `).run();
+
+    const loginsQuery = manager.role === "admin"
+      ? env.LEADERBOARD_DB.prepare(`
+          SELECT
+            login_logs.id,
+            login_logs.user_id,
+            COALESCE(users.username, login_logs.username) AS username,
+            COALESCE(users.email, '') AS email,
+            COALESCE(users.role, login_logs.role) AS role,
+            login_logs.ip_address,
+            login_logs.user_agent,
+            login_logs.logged_in_at
+          FROM login_logs
+          LEFT JOIN users ON users.id = login_logs.user_id
+          WHERE COALESCE(users.role, login_logs.role) = 'player' OR login_logs.user_id = ?1
+          ORDER BY login_logs.logged_in_at DESC, login_logs.id DESC
+          LIMIT 500
+        `).bind(manager.id)
+      : env.LEADERBOARD_DB.prepare(`
+          SELECT
+            login_logs.id,
+            login_logs.user_id,
+            COALESCE(users.username, login_logs.username) AS username,
+            COALESCE(users.email, '') AS email,
+            COALESCE(users.role, login_logs.role) AS role,
+            login_logs.ip_address,
+            login_logs.user_agent,
+            login_logs.logged_in_at
+          FROM login_logs
+          LEFT JOIN users ON users.id = login_logs.user_id
+          ORDER BY login_logs.logged_in_at DESC, login_logs.id DESC
+          LIMIT 500
+        `);
+
+    const [usersResult, scoresResult, loginsResult] = await Promise.all([
       env.LEADERBOARD_DB.prepare(`
         SELECT id, username, email, role, status, created_at, updated_at
         FROM users
@@ -124,12 +170,14 @@ export async function onRequestGet({ request, env }) {
                  leaderboard.updated_at ASC
         LIMIT 500
       `).all(),
+      loginsQuery.all(),
     ]);
 
     return json({
       manager: { id: manager.id, username: manager.username, role: manager.role },
       users: usersResult.results ?? [],
       scores: scoresResult.results ?? [],
+      logins: loginsResult.results ?? [],
     });
   } catch (error) {
     console.error("Unable to load management overview", error);

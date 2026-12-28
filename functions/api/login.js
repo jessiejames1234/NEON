@@ -52,6 +52,32 @@ async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function recordLogin(env, request, user) {
+  try {
+    await env.LEADERBOARD_DB.prepare(`
+      CREATE TABLE IF NOT EXISTS login_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        ip_address TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT '',
+        logged_in_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `).run();
+    const ip = String(request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "").split(",")[0].trim().slice(0, 64);
+    const agent = String(request.headers.get("User-Agent") || "").slice(0, 300);
+    await env.LEADERBOARD_DB.prepare(`
+      INSERT INTO login_logs (user_id, username, role, ip_address, user_agent, logged_in_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)
+    `).bind(user.id, user.username, user.role, ip, agent).run();
+  } catch (error) {
+    // Logging must never block a successful login.
+    console.error("Unable to record login", error);
+  }
+}
+
 export async function onRequestPost({ request, env }) {
   if (!request.headers.get("content-type")?.includes("application/json")) {
     return json({ error: "Content-Type must be application/json." }, 415);
@@ -93,6 +119,7 @@ export async function onRequestPost({ request, env }) {
       INSERT INTO sessions (token_hash, user_id, expires_at, created_at, last_seen_at)
       VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
     `).bind(await sha256Hex(token), user.id, now + SESSION_SECONDS).run();
+    await recordLogin(env, request, user);
 
     return json({
       success: true,
