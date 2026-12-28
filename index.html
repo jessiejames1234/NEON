@@ -228,20 +228,20 @@
           Survive 50 escalating enemy waves. Elites arrive every 5 waves, and the Outpost Core waits at wave 50.
         </p>
         <div id="solo-map-picker" class="map-picker" role="group" aria-label="Select arena map">
-          <button class="map-chip active" type="button" data-map="orbital" aria-pressed="true">ORBITAL STATION</button>
+          <button class="map-chip" type="button" data-map="orbital" aria-pressed="false">ORBITAL STATION</button>
           <button class="map-chip" type="button" data-map="beach" aria-pressed="false">TROPICAL BEACH</button>
         </div>
-        <button id="play-button" type="button">
+        <button id="play-button" type="button" disabled title="Select a map above first">
           <span id="play-button-label">PLAY SOLO</span>
           <span class="arrow">→</span>
+        </button>
+        <button id="restart-button" class="restart-button hidden" type="button">
+          <span>RESET GAME</span>
+          <span class="arrow">&#8635;</span>
         </button>
         <button id="multiplayer-button" class="multiplayer-button" type="button">
           <span>MULTIPLAYER</span>
           <span class="arrow">⇄</span>
-        </button>
-        <button id="restart-button" class="restart-button hidden" type="button">
-          <span>RESTART FROM WAVE 1</span>
-          <span class="arrow">&#8635;</span>
         </button>
         <a id="showcase-button" class="showcase-button staff-feature hidden" href="./flex.html">
           <span>ENEMY SHOWCASE</span>

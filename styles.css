@@ -121,6 +121,8 @@ button, kbd { font: inherit; }
 .settings-button:hover small,.settings-button.active small { color:#176057; }
 .menu-panel #play-button .arrow { font-size:0; }
 .menu-panel #play-button .arrow::after { content:"\2192"; font-size:25px; }
+.menu-panel #play-button:disabled { opacity:.42; filter:saturate(.35); cursor:not-allowed; transform:none; box-shadow:none; }
+.menu-panel #play-button:disabled:hover { transform:none; box-shadow:none; }
 .menu-run-info { display:grid; grid-template-columns:68px 1fr; gap:7px 12px; margin-top:22px; padding:14px; border:1px solid rgba(255,255,255,.08); background:rgba(255,255,255,.025); }
 .menu-run-info span { color:#587176; font:700 8px Inter,sans-serif; letter-spacing:.14em; }
 .menu-run-info strong { color:#b9cdcf; font:700 9px Inter,sans-serif; letter-spacing:.1em; }
@@ -1293,6 +1295,19 @@ body:not(.play-mode) .squad-panel { display:none !important; }
   background: rgba(67, 244, 208, .18);
   color: #ffffff;
   box-shadow: 0 0 14px rgba(67, 244, 208, .18);
+}
+.map-chip:disabled {
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.map-picker.locked .map-chip:not(.active) {
+  opacity: .38;
+  border-color: rgba(255, 255, 255, .1);
+}
+.map-picker.locked .map-chip.active {
+  opacity: .9;
+  border-color: rgba(67, 244, 208, .65);
 }
 
 .lobby-create-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }

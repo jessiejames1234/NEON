@@ -5,13 +5,37 @@ const stage=document.querySelector("#auth-enemy-stage");
 const authGate=document.querySelector("#auth-gate");
 
 if(stage&&authGate){
-  const renderer=new THREE.WebGLRenderer({alpha:true,antialias:false,powerPreference:"high-performance"});
-  renderer.setPixelRatio(1);
-  renderer.setClearColor(0x000000,0);
-  renderer.outputColorSpace=THREE.SRGBColorSpace;
-  renderer.toneMapping=THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure=1.12;
-  stage.prepend(renderer.domElement);
+  let renderer=null;
+  let frame=0,lastFrame=0;
+  let resizeObserver=null;
+
+  function createAuthRenderer(){
+    if(renderer)return renderer;
+    try{
+      renderer=new THREE.WebGLRenderer({alpha:true,antialias:false,powerPreference:"default"});
+      renderer.setPixelRatio(1);
+      renderer.setClearColor(0x000000,0);
+      renderer.outputColorSpace=THREE.SRGBColorSpace;
+      renderer.toneMapping=THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure=1.12;
+      stage.prepend(renderer.domElement);
+      resize();
+      return renderer;
+    }catch{
+      renderer=null;
+      return null;
+    }
+  }
+
+  function releaseAuthRenderer(){
+    if(frame){cancelAnimationFrame(frame);frame=0;}
+    if(!renderer)return;
+    const dom=renderer.domElement;
+    try{renderer.forceContextLoss();}catch{}
+    renderer.dispose();
+    dom?.remove();
+    renderer=null;
+  }
 
   const scene=new THREE.Scene();
   const camera=new THREE.PerspectiveCamera(39,1,.1,20);
@@ -27,7 +51,6 @@ if(stage&&authGate){
   const projectedEyePoint=new THREE.Vector3();
   const passwordIds=new Set(["login-password","register-password","register-confirm-password"]);
   let focusedPassword=null;
-  let frame=0,lastFrame=0;
 
   function redDominant(mesh){
     const color=mesh?.material?.color;
@@ -114,6 +137,7 @@ if(stage&&authGate){
   }
 
   function resize(){
+    if(!renderer)return;
     const rect=stage.getBoundingClientRect();
     const width=Math.max(1,Math.round(rect.width)),height=Math.max(1,Math.round(rect.height));
     renderer.setSize(width,height,false);camera.aspect=width/height;
@@ -122,10 +146,13 @@ if(stage&&authGate){
   }
 
   function animate(time){
+    if(authGate.classList.contains("hidden")){
+      releaseAuthRenderer();
+      return;
+    }
     frame=requestAnimationFrame(animate);
-    if(time-lastFrame<32)return;
+    if(!renderer||time-lastFrame<32||document.hidden)return;
     lastFrame=time;
-    if(authGate.classList.contains("hidden")||document.hidden)return;
     const password=visiblePassword();
     const stalking=Boolean(password);
     const gaze=stalking?targetFromElement(password):pointer;
@@ -163,8 +190,17 @@ if(stage&&authGate){
   },{passive:true});
   document.addEventListener("focusin",(event)=>{if(passwordIds.has(event.target.id))focusedPassword=event.target;});
   document.addEventListener("input",(event)=>{if(passwordIds.has(event.target.id))focusedPassword=event.target;});
-  new ResizeObserver(resize).observe(stage);
-  resize();
-  frame=requestAnimationFrame(animate);
-  window.addEventListener("pagehide",()=>{cancelAnimationFrame(frame);renderer.dispose();},{once:true});
+  function syncAuthStageVisibility(){
+    if(authGate.classList.contains("hidden")){
+      releaseAuthRenderer();
+    }else if(!renderer&&createAuthRenderer()&&!frame){
+      frame=requestAnimationFrame(animate);
+    }
+  }
+
+  resizeObserver=new ResizeObserver(resize);
+  resizeObserver.observe(stage);
+  new MutationObserver(syncAuthStageVisibility).observe(authGate,{attributes:true,attributeFilter:["class"]});
+  syncAuthStageVisibility();
+  window.addEventListener("pagehide",()=>{resizeObserver?.disconnect();releaseAuthRenderer();},{once:true});
 }
