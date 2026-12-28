@@ -305,16 +305,23 @@ function renderLogins() {
 function renderOverview(payload) {
   const users = Array.isArray(payload.users) ? payload.users : [];
   const scores = Array.isArray(payload.scores) ? payload.scores : [];
-  const logins = Array.isArray(payload.logins) ? payload.logins : [];
+  managerRole = String(payload.manager?.role || "").toLowerCase();
+  const owner = isOwner();
+  const logins = owner && Array.isArray(payload.logins) ? payload.logins : [];
   records.users = users;
   records.scores = scores;
   records.logins = logins;
-  managerRole = String(payload.manager?.role || "").toLowerCase();
   const activeUsers = users.filter((user) => user.status === "active").length;
   const staffUsers = users.filter((user) => user.role === "admin" || user.role === "owner").length;
 
+  managementApp.classList.toggle("is-owner", owner);
   setText("#owner-name", payload.manager?.username || "---");
-  document.querySelector("#scores-action-heading").classList.toggle("hidden", !isOwner());
+  document.querySelector("#scores-action-heading").classList.toggle("hidden", !owner);
+  document.querySelector("#logins-summary-card")?.classList.toggle("hidden", !owner);
+  loginsViewButton?.classList.toggle("hidden", !owner);
+  if (!owner && tableState.activeView === "logins") {
+    switchManagementView("users");
+  }
   setText("#total-users", users.length.toLocaleString());
   setText("#active-users", activeUsers.toLocaleString());
   setText("#staff-users", staffUsers.toLocaleString());
@@ -322,7 +329,8 @@ function renderOverview(payload) {
   setText("#total-logins", logins.length.toLocaleString());
   renderUsers();
   renderScores();
-  renderLogins();
+  if (owner) renderLogins();
+  else loginsTable.replaceChildren();
 }
 
 async function requestJson(url) {
@@ -472,12 +480,13 @@ async function handleActionButton(button) {
 }
 
 function switchManagementView(view) {
-  const active = view === "scores" ? "scores" : view === "logins" ? "logins" : "users";
+  const requested = view === "scores" ? "scores" : view === "logins" ? "logins" : "users";
+  const active = requested === "logins" && !isOwner() ? "users" : requested;
   tableState.activeView = active;
   setText("#management-view-title", active === "users" ? "USER" : active === "scores" ? "SCORE" : "LOGIN");
   usersPanel.classList.toggle("hidden", active !== "users");
   scoresPanel.classList.toggle("hidden", active !== "scores");
-  loginsPanel.classList.toggle("hidden", active !== "logins");
+  loginsPanel.classList.toggle("hidden", active !== "logins" || !isOwner());
   usersViewButton.classList.toggle("active", active === "users");
   scoresViewButton.classList.toggle("active", active === "scores");
   loginsViewButton.classList.toggle("active", active === "logins");

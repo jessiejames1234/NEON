@@ -28,12 +28,14 @@ button { cursor:pointer; }
 .management-header button,.management-header a { min-height:40px; padding:0 17px; border:1px solid rgba(67,244,208,.36); color:var(--cyan); background:rgba(67,244,208,.06); text-decoration:none; display:grid; place-items:center; }
 .management-header button:hover,.management-header a:hover { color:#04100e; background:var(--cyan); }
 .management-header button:disabled { cursor:wait; opacity:.45; }
-.summary-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:12px; margin:22px 0; }
+.summary-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:22px 0; }
+#management-app.is-owner .summary-grid { grid-template-columns:repeat(5,1fr); }
 .summary-grid article { min-height:100px; padding:18px; border:1px solid rgba(67,244,208,.14); border-top:2px solid rgba(67,244,208,.65); background:linear-gradient(135deg,rgba(10,31,40,.9),rgba(5,15,23,.88)); }
 .summary-grid span { display:block; color:var(--muted); font:700 8px Inter,sans-serif; letter-spacing:.17em; }
 .summary-grid strong { display:block; margin-top:12px; color:var(--cyan); font:800 31px "Barlow Condensed",sans-serif; }
 .management-message { min-height:16px; margin:0 0 8px; color:#69878a; text-align:right; font:700 8px Inter,sans-serif; letter-spacing:.14em; }
-.management-switch { display:grid; grid-template-columns:repeat(3,1fr); width:min(820px,100%); margin:20px 0 4px; border:1px solid rgba(67,244,208,.18); background:rgba(3,11,17,.72); }
+.management-switch { display:grid; grid-template-columns:repeat(2,1fr); width:min(620px,100%); margin:20px 0 4px; border:1px solid rgba(67,244,208,.18); background:rgba(3,11,17,.72); }
+#management-app.is-owner .management-switch { grid-template-columns:repeat(3,1fr); width:min(820px,100%); }
 .management-switch button { min-height:48px; border:0; border-right:1px solid rgba(67,244,208,.13); color:#6f898c; background:transparent; }
 .management-switch button:last-child { border-right:0; }
 .management-switch button:hover { color:var(--text); background:rgba(67,244,208,.05); }

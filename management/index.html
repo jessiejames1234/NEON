@@ -40,7 +40,7 @@
           <article><span>ACTIVE USERS</span><strong id="active-users">0</strong></article>
           <article><span>STAFF ACCOUNTS</span><strong id="staff-users">0</strong></article>
           <article><span>RECORDED SCORES</span><strong id="total-scores">0</strong></article>
-          <article><span>LOGIN RECORDS</span><strong id="total-logins">0</strong></article>
+          <article id="logins-summary-card" class="hidden"><span>LOGIN RECORDS</span><strong id="total-logins">0</strong></article>
         </section>
 
         <p id="management-message" class="management-message" role="status" aria-live="polite"></p>
@@ -48,7 +48,7 @@
         <div class="management-switch" role="tablist" aria-label="Management view">
           <button id="users-view-button" class="active" type="button" role="tab" aria-selected="true" aria-controls="users-panel">USER MANAGEMENT</button>
           <button id="scores-view-button" type="button" role="tab" aria-selected="false" aria-controls="scores-panel">SCORE MANAGEMENT</button>
-          <button id="logins-view-button" type="button" role="tab" aria-selected="false" aria-controls="logins-panel">LOGIN HISTORY</button>
+          <button id="logins-view-button" class="hidden" type="button" role="tab" aria-selected="false" aria-controls="logins-panel">LOGIN HISTORY</button>
         </div>
 
         <section id="users-panel" class="data-panel" role="tabpanel" aria-labelledby="users-view-button">
