@@ -243,6 +243,9 @@ const beachPalmCrowns = [];
 const beachWaveBands = [];
 const beachSeagulls = [];
 const beachFireEmbers = [];
+const beachBoats = [];
+const beachEmberSparks = [];
+let beachLighthouseBeacon = null;
 scene.background = new THREE.Color(0x030712);
 scene.fog = new THREE.FogExp2(0x060d1c, 0.0105);
 const skyDome=new THREE.Mesh(new THREE.SphereGeometry(118,28,16),new THREE.ShaderMaterial({
@@ -479,9 +482,9 @@ const moonLight = new THREE.DirectionalLight(0xd5faff, 2.4);
 moonLight.position.set(-14, 24, 8);
 scene.add(moonLight);
 const moonDisc=new THREE.Mesh(new THREE.CircleGeometry(3.2,32),new THREE.MeshBasicMaterial({color:0xc7f5ff,transparent:true,opacity:.72,depthWrite:false}));
-moonDisc.position.set(-24,25,-52);moonDisc.lookAt(camera.position);scene.add(moonDisc);
+moonDisc.position.set(-24,25,-52);moonDisc.lookAt(camera.position);orbitalEnvGroup.add(moonDisc);
 const moonHalo=new THREE.Mesh(new THREE.RingGeometry(3.8,6.2,40),new THREE.MeshBasicMaterial({color:0x65d9f0,transparent:true,opacity:.09,side:THREE.DoubleSide,depthWrite:false}));
-moonHalo.position.copy(moonDisc.position);moonHalo.quaternion.copy(moonDisc.quaternion);scene.add(moonHalo);
+moonHalo.position.copy(moonDisc.position);moonHalo.quaternion.copy(moonDisc.quaternion);orbitalEnvGroup.add(moonHalo);
 
 const staticMaterialCache=new Map();
 const boxGeometryCache=new Map();
@@ -1800,137 +1803,421 @@ for(let coordinate=-20;coordinate<=20;coordinate+=5){
 }
 
 // =========================================================================
-// TROPICAL BEACH OUTPOST MAP (Non-blocky, sculpted, mobile/laptop friendly)
+// TROPICAL BEACH OUTPOST MAP (AAA Coastal Paradise — mobile/laptop friendly)
 // =========================================================================
-function createBeachSandTexture() {
+function createBeachSandMaps() {
   const c = document.createElement("canvas");
   c.width = 512; c.height = 512;
   const ctx = c.getContext("2d");
+
+  const b = document.createElement("canvas");
+  b.width = 512; b.height = 512;
+  const bCtx = b.getContext("2d");
+
+  // Warm natural dry coral-gold sand base
   const grad = ctx.createLinearGradient(0, 0, 512, 512);
-  grad.addColorStop(0, "#efd8a6");
-  grad.addColorStop(0.5, "#e2c488");
-  grad.addColorStop(1, "#d4b070");
+  grad.addColorStop(0, "#f2ddb0");
+  grad.addColorStop(0.5, "#e6c98f");
+  grad.addColorStop(1, "#dbb879");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Soft sunlit patches & natural dune color variation
-  for (let i = 0; i < 24; i += 1) {
-    const px = (i * 173) % 512;
-    const py = (i * 229) % 512;
-    const rad = 45 + (i % 4) * 22;
-    const rg = ctx.createRadialGradient(px, py, 4, px, py, rad);
-    rg.addColorStop(0, i % 2 === 0 ? "rgba(255,244,212,0.22)" : "rgba(184,138,78,0.18)");
+  bCtx.fillStyle = "#808080";
+  bCtx.fillRect(0, 0, 512, 512);
+
+  // Broad wind-drifted tonal patches
+  for (let i = 0; i < 32; i += 1) {
+    const px = (i * 173 + 41) % 512;
+    const py = (i * 229 + 17) % 512;
+    const rad = 48 + (i % 5) * 20;
+    const rg = ctx.createRadialGradient(px, py, 6, px, py, rad);
+    rg.addColorStop(0, i % 2 === 0 ? "rgba(255,248,224,0.24)" : "rgba(182,138,76,0.2)");
     rg.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = rg;
     ctx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+
+    const bg = bCtx.createRadialGradient(px, py, 4, px, py, rad);
+    bg.addColorStop(0, i % 2 === 0 ? "rgba(210,210,210,0.22)" : "rgba(60,60,60,0.22)");
+    bg.addColorStop(1, "rgba(128,128,128,0)");
+    bCtx.fillStyle = bg;
+    bCtx.fillRect(px - rad, py - rad, rad * 2, rad * 2);
   }
 
-  // Layered wind-carved sand ripples (highlight + shadow ridge)
-  for (let y = 6; y < 512; y += 14) {
-    ctx.strokeStyle = "rgba(164, 122, 66, 0.24)";
-    ctx.lineWidth = 2.4;
+  // Organic wind-carved sand ripples (paired sunlit ridge + shadow trough)
+  for (let y = 5; y < 512; y += 13) {
+    const phase = y * 0.085;
+    ctx.strokeStyle = "rgba(162, 118, 62, 0.22)";
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    for (let x = 0; x <= 512; x += 24) {
-      const wy = y + Math.sin(x * 0.036 + y * 0.09) * 3.5;
-      if (x === 0) ctx.moveTo(x, wy);
-      else ctx.lineTo(x, wy);
+    bCtx.strokeStyle = "rgba(50,50,50,0.45)";
+    bCtx.lineWidth = 3.2;
+    bCtx.beginPath();
+    for (let x = 0; x <= 512; x += 16) {
+      const wy = y + Math.sin(x * 0.036 + phase) * 3.8 + Math.cos(x * 0.018 - phase * .6) * 1.8;
+      if (x === 0) { ctx.moveTo(x, wy); bCtx.moveTo(x, wy); }
+      else { ctx.lineTo(x, wy); bCtx.lineTo(x, wy); }
     }
     ctx.stroke();
+    bCtx.stroke();
 
-    ctx.strokeStyle = "rgba(255, 246, 218, 0.2)";
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(255, 249, 226, 0.24)";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    for (let x = 0; x <= 512; x += 24) {
-      const wy = y - 2 + Math.sin(x * 0.036 + y * 0.09) * 3.5;
-      if (x === 0) ctx.moveTo(x, wy);
-      else ctx.lineTo(x, wy);
+    bCtx.strokeStyle = "rgba(225,225,225,0.45)";
+    bCtx.lineWidth = 2.4;
+    bCtx.beginPath();
+    for (let x = 0; x <= 512; x += 16) {
+      const wy = y - 2.4 + Math.sin(x * 0.036 + phase) * 3.8 + Math.cos(x * 0.018 - phase * .6) * 1.8;
+      if (x === 0) { ctx.moveTo(x, wy); bCtx.moveTo(x, wy); }
+      else { ctx.lineTo(x, wy); bCtx.lineTo(x, wy); }
     }
     ctx.stroke();
+    bCtx.stroke();
   }
 
-  // Fine mineral sand grains & tiny shell flecks
-  for (let i = 0; i < 2400; i += 1) {
-    const gx = (i * 97 + (i % 7) * 13) % 512;
-    const gy = (i * 151 + (i % 5) * 19) % 512;
-    ctx.fillStyle = i % 5 === 0 ? "rgba(255,250,235,0.42)" : i % 3 === 0 ? "rgba(140,102,52,0.26)" : "rgba(210,175,120,0.28)";
-    ctx.fillRect(gx, gy, i % 11 === 0 ? 2 : 1.5, 1.5);
+  // Fine quartz grains, crushed shell flecks & subtle pebbles
+  for (let i = 0; i < 3600; i += 1) {
+    const gx = (i * 97 + (i % 13) * 17) % 512;
+    const gy = (i * 151 + (i % 11) * 23) % 512;
+    const kind = i % 7;
+    ctx.fillStyle = kind === 0 ? "rgba(255,253,242,0.52)"
+      : kind === 1 || kind === 2 ? "rgba(136,98,52,0.28)"
+        : "rgba(218,184,128,0.3)";
+    const sz = kind === 0 ? 1.8 : 1.4;
+    ctx.fillRect(gx, gy, sz, sz);
+    bCtx.fillStyle = kind === 0 ? "rgba(240,240,240,0.45)" : "rgba(85,85,85,0.35)";
+    bCtx.fillRect(gx, gy, sz, sz);
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  return tex;
+
+  const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(5, 5);
+  map.anisotropy = aniso;
+
+  const bump = new THREE.CanvasTexture(b);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+  bump.repeat.set(5, 5);
+  bump.anisotropy = aniso;
+  return { map, bump };
 }
 
-const beachSandTex = createBeachSandTexture();
+const beachSandMaps = createBeachSandMaps();
 const beachSandMaterial = new THREE.MeshStandardMaterial({
-  map: beachSandTex,
-  bumpMap: beachSandTex,
-  bumpScale: .09,
-  roughness: .9,
-  metalness: .04,
+  map: beachSandMaps.map,
+  bumpMap: beachSandMaps.bump,
+  bumpScale: .14,
+  roughness: .92,
+  metalness: .03,
 });
 let beachOceanUniforms = null;
 
 (function buildTropicalBeachMap() {
-  const makeWoodPlankTex = () => {
+  const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+  // 1. Procedural weathered driftwood plank texture + bump
+  const makeWoodPlankMaps = () => {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext("2d");
+    const b = document.createElement("canvas");
+    b.width = 512; b.height = 512;
+    const bCtx = b.getContext("2d");
+    ctx.fillStyle = "#7a5334";
+    ctx.fillRect(0, 0, 512, 512);
+    bCtx.fillStyle = "#888888";
+    bCtx.fillRect(0, 0, 512, 512);
+    const plankColors = ["#8f6340", "#7f5637", "#996c47", "#744d30", "#885d3c"];
+    for (let row = 0; row < 12; row += 1) {
+      const y = row * (512 / 12);
+      const h = 512 / 12;
+      ctx.fillStyle = plankColors[row % plankColors.length];
+      ctx.fillRect(0, y + 2, 512, h - 3);
+      // Wood grain lines
+      for (let g = 0; g < 10; g += 1) {
+        const gy = y + 4 + g * ((h - 8) / 10);
+        ctx.strokeStyle = g % 2 === 0 ? "rgba(52,30,14,0.18)" : "rgba(255,224,185,0.09)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.bezierCurveTo(170, gy + Math.sin(row + g) * 2.5, 340, gy - Math.cos(row + g) * 2.5, 512, gy);
+        ctx.stroke();
+      }
+      // Plank seam + nails
+      ctx.fillStyle = "rgba(24,13,6,0.72)";
+      ctx.fillRect(0, y, 512, 2.5);
+      bCtx.fillStyle = "#181818";
+      bCtx.fillRect(0, y, 512, 3);
+      const jointX = ((row * 179 + 64) % 440) + 36;
+      ctx.fillRect(jointX, y, 2.5, h);
+      bCtx.fillRect(jointX, y, 3, h);
+      ctx.fillStyle = "#2d2621";
+      for (const nx of [jointX - 10, jointX + 12]) {
+        ctx.beginPath();
+        ctx.arc(nx, y + h * .3, 2.2, 0, Math.PI * 2);
+        ctx.arc(nx, y + h * .7, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(4, 3);
+    map.anisotropy = aniso;
+    const bump = new THREE.CanvasTexture(b);
+    bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+    bump.repeat.set(4, 3);
+    return { map, bump };
+  };
+
+  // 2. Procedural stratified coastal limestone/volcanic rock texture + bump
+  const makeRockMaps = (baseA, baseB, mossHex) => {
     const c = document.createElement("canvas");
     c.width = 256; c.height = 256;
     const ctx = c.getContext("2d");
-    ctx.fillStyle = "#8a5c38";
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, mossHex);
+    grad.addColorStop(0.24, baseA);
+    grad.addColorStop(0.75, baseB);
+    grad.addColorStop(1, "#3b3835");
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
-    for (let y = 0; y < 256; y += 32) {
-      ctx.fillStyle = y % 64 === 0 ? "#7c5130" : "#93643e";
-      ctx.fillRect(0, y + 2, 256, 28);
-      ctx.fillStyle = "rgba(42,24,12,0.5)";
-      ctx.fillRect(0, y, 256, 2);
-      ctx.fillStyle = "rgba(255,220,180,0.12)";
-      ctx.fillRect(0, y + 4, 256, 2);
+    for (let y = 10; y < 256; y += 11) {
+      ctx.strokeStyle = y % 22 === 0 ? "rgba(32,26,22,0.34)" : "rgba(240,224,200,0.16)";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= 256; x += 24) {
+        const wy = y + Math.sin(x * .05 + y * .1) * 4;
+        if (x === 0) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
+      }
+      ctx.stroke();
+    }
+    for (let i = 0; i < 900; i += 1) {
+      ctx.fillStyle = i % 3 === 0 ? "rgba(20,18,16,0.22)" : "rgba(235,220,198,0.14)";
+      ctx.fillRect((i * 83) % 256, (i * 149) % 256, 3, 2);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(4, 4);
     return tex;
   };
-  const makeUmbrellaTex = (c1, c2) => {
+
+  // 3. Procedural ringed coconut palm bark texture
+  const makePalmBarkTex = () => {
     const c = document.createElement("canvas");
-    c.width = 256; c.height = 64;
+    c.width = 128; c.height = 256;
     const ctx = c.getContext("2d");
-    for (let i = 0; i < 8; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? c1 : c2;
-      ctx.fillRect(i * 32, 0, 32, 64);
+    ctx.fillStyle = "#6c4e36";
+    ctx.fillRect(0, 0, 128, 256);
+    for (let y = 0; y < 256; y += 14) {
+      ctx.fillStyle = "rgba(42,27,16,0.52)";
+      ctx.fillRect(0, y, 128, 4);
+      ctx.fillStyle = "rgba(182,148,112,0.28)";
+      ctx.fillRect(0, y + 4, 128, 3);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2);
+    return tex;
+  };
+
+  // 4. Procedural feathered tropical palm frond alpha-cutout texture!
+  const makePalmFrondTex = () => {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 512;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, 256, 512);
+    // Central rachis stem
+    const stemGrad = ctx.createLinearGradient(0, 512, 0, 0);
+    stemGrad.addColorStop(0, "#4b6e24");
+    stemGrad.addColorStop(0.6, "#6ea332");
+    stemGrad.addColorStop(1, "#98c948");
+    ctx.strokeStyle = stemGrad;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(128, 508);
+    ctx.lineTo(128, 12);
+    ctx.stroke();
+
+    // 26 pairs of slender tropical leaflets radiating along the spine
+    for (let i = 0; i < 26; i += 1) {
+      const t = i / 25;
+      const y = 485 - t * 455;
+      const envelope = Math.sin(Math.pow(t, .72) * Math.PI);
+      const len = 24 + envelope * 102;
+      const width = 5.5 + envelope * 4.5;
+      const droop = (1 - t) * 14 + 22;
+      const col = i % 3 === 0 ? "#2e7f34" : i % 3 === 1 ? "#3e9b3f" : "#55b548";
+      const tipCol = "#89cf4c";
+      for (const side of [-1, 1]) {
+        const lg = ctx.createLinearGradient(128, y, 128 + side * len, y - droop);
+        lg.addColorStop(0, col);
+        lg.addColorStop(1, tipCol);
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.moveTo(128, y + width * .4);
+        ctx.quadraticCurveTo(128 + side * len * .55, y - droop * .7 - width * .4, 128 + side * len, y - droop);
+        ctx.quadraticCurveTo(128 + side * len * .5, y - droop * .35 + width * .55, 128, y - width * .35);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = aniso;
+    return tex;
+  };
+
+  // 5. Procedural coastal sea-grass / fern alpha-cutout texture
+  const makeSeaGrassTex = () => {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, 256, 256);
+    for (let i = 0; i < 15; i += 1) {
+      const bx = 48 + (i / 14) * 160;
+      const lean = (i - 7) * 13 + Math.sin(i * 2.1) * 14;
+      const h = 120 + (i % 4) * 32;
+      const g = ctx.createLinearGradient(bx, 256, bx + lean, 256 - h);
+      g.addColorStop(0, "#2f5f2e");
+      g.addColorStop(0.55, "#4c8f3c");
+      g.addColorStop(1, "#a2bd54");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(bx - 6, 256);
+      ctx.quadraticCurveTo(bx + lean * .4 - 4, 256 - h * .55, bx + lean, 256 - h);
+      ctx.quadraticCurveTo(bx + lean * .4 + 5, 256 - h * .55, bx + 6, 256);
+      ctx.closePath();
+      ctx.fill();
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   };
+
+  // 6. Procedural palm-thatch roof texture
+  const makeThatchTex = () => {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#9c783f";
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 32) {
+      ctx.fillStyle = "rgba(62,42,16,0.34)";
+      ctx.fillRect(0, y, 256, 5);
+    }
+    for (let i = 0; i < 650; i += 1) {
+      const x = (i * 53) % 256;
+      const y = (i * 89) % 256;
+      ctx.strokeStyle = i % 3 === 0 ? "#c8a35e" : i % 2 === 0 ? "#7a5b2c" : "#b08b4a";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (i % 5 - 2) * 2, y + 18 + (i % 10));
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 2);
+    return tex;
+  };
+
+  // 7. Procedural woven burlap sandbag texture
+  const makeBurlapTex = () => {
+    const c = document.createElement("canvas");
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#c4ab7e";
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = "rgba(110,86,52,0.22)";
+    ctx.lineWidth = 1;
+    for (let p = 0; p < 128; p += 5) {
+      ctx.beginPath();
+      ctx.moveTo(p, 0); ctx.lineTo(p, 128);
+      ctx.moveTo(0, p); ctx.lineTo(128, p);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    return tex;
+  };
+
+  // 8. Striped canvas beach umbrella texture
+  const makeUmbrellaTex = (c1, c2) => {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 64;
+    const ctx = c.getContext("2d");
+    for (let i = 0; i < 12; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? c1 : c2;
+      ctx.fillRect(i * (256 / 12), 0, 256 / 12 + 1, 56);
+    }
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    ctx.fillRect(0, 54, 256, 10);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
   const createCraggyRockGeo = (seed) => {
     const g = new THREE.IcosahedronGeometry(1, 2);
     const pos = g.attributes.position;
     for (let i = 0; i < pos.count; i += 1) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      const n = Math.sin(x * 3.1 + seed) * Math.cos(z * 2.9 - seed) * 0.24
-              + Math.sin(y * 4.3 + x * 2.2) * 0.14;
+      const n = Math.sin(x * 3.3 + seed) * Math.cos(z * 3.1 - seed) * 0.26
+              + Math.sin(y * 4.7 + x * 2.4 - z * 1.9) * 0.15
+              + Math.cos((x + z) * 5.2 + seed) * 0.06;
       const s = 1 + n;
-      pos.setXYZ(i, x * s, Math.max(-0.22, y * s), z * s);
+      // Flatten underside & stratify upper ledges slightly
+      const ny = y < -0.15 ? -0.18 : y * s;
+      pos.setXYZ(i, x * s, ny, z * s);
     }
     g.computeVertexNormals();
     return g;
   };
 
+  // True curved palm-frond blade mesh (arches out and droops organically!)
+  const createCurvedFrondGeo = () => {
+    const g = new THREE.PlaneGeometry(1.75, 4.1, 4, 10);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i += 1) {
+      const lx = pos.getX(i);
+      const ly = pos.getY(i); // -2.05 (base) to +2.05 (tip)
+      const t = (ly + 2.05) / 4.1; // 0 at trunk -> 1 at tip
+      const zOut = t * 3.85;
+      const archY = Math.sin(t * Math.PI * .78) * .92 - Math.pow(t, 2.2) * 1.35;
+      const vFold = -Math.abs(lx) * (.18 + t * .15);
+      pos.setXYZ(i, lx * (1 - t * .18), archY + vFold, zOut);
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+
+  // --- NEXT-GEN ANIMATED OCEAN SHADER (Vertex swells + Fresnel + Caustics + Sun Glitter + Surf) ---
   beachOceanUniforms = {
     uTime: { value: 0 },
-    uFogColor: { value: new THREE.Color(0x529cb8) },
+    uFogColor: { value: new THREE.Color(0x63acc4) },
   };
+  const oceanGeo = new THREE.RingGeometry(24.5, 138, 72, 22);
   const oceanShaderMat = new THREE.ShaderMaterial({
     uniforms: beachOceanUniforms,
     vertexShader: `
+      uniform float uTime;
       varying vec3 vWorldPos;
+      varying float vWaveH;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        float d = length(wp.xz - vec2(0.0, -6.0));
+        float swell = sin(d * 0.28 - uTime * 1.55) * 0.14
+                    + sin(wp.x * 0.22 + wp.z * 0.18 + uTime * 1.1) * 0.08;
+        float edgeFade = smoothstep(24.5, 36.0, d);
+        wp.y += swell * edgeFade;
         vWorldPos = wp.xyz;
+        vWaveH = swell;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -1938,140 +2225,205 @@ let beachOceanUniforms = null;
       uniform float uTime;
       uniform vec3 uFogColor;
       varying vec3 vWorldPos;
+      varying float vWaveH;
       void main() {
         vec2 p = vWorldPos.xz;
         float dist = length(p - vec2(0.0, -6.0));
-        // Multi-layered wave ripples & caustics
-        float w1 = sin(p.x * 0.38 + uTime * 1.45 + sin(p.y * 0.25) * 1.2);
-        float w2 = cos(p.y * 0.44 - uTime * 1.15 + cos(p.x * 0.28) * 1.1);
-        float w3 = sin((p.x + p.y) * 0.65 - uTime * 2.1);
-        float ripple = (w1 + w2) * 0.25 + w3 * 0.14;
-        // Shallow turquoise lagoon -> rich sapphire deep ocean
-        float depthT = smoothstep(26.0, 78.0, dist);
-        vec3 shallowCol = vec3(0.14, 0.78, 0.82);
-        vec3 deepCol = vec3(0.04, 0.32, 0.52);
-        vec3 col = mix(shallowCol, deepCol, depthT);
-        col += vec3(0.06, 0.14, 0.16) * ripple;
-        // Sunlit golden specular sparkles toward the sunset sun (26, 20, -92)
-        float sunBeam = exp(-pow((p.x * 0.9 - p.y * 0.22 - 8.0) * 0.045, 2.0)) * smoothstep(-10.0, -95.0, p.y);
-        float sparkle = pow(max(0.0, 0.5 + 0.5 * (w1 * w2 + w3)), 5.0);
-        col += vec3(1.0, 0.84, 0.52) * sunBeam * (0.28 + sparkle * 0.65);
-        // Rolling white surf foam near the beach shoreline
-        float shoreWave = sin(dist * 0.85 - uTime * 2.2 + sin(p.x * 0.2) * 0.8);
-        float foam = smoothstep(32.5, 26.8, dist) * smoothstep(0.35, 0.95, shoreWave);
-        col = mix(col, vec3(0.92, 0.99, 1.0), foam * 0.72);
-        // Soft horizon atmospheric blend
-        float fogT = smoothstep(65.0, 128.0, dist);
-        col = mix(col, uFogColor, fogT * 0.78);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+
+        // Multi-octave animated wave ripples & normal perturbation
+        float w1 = sin(p.x * 0.42 + uTime * 1.55 + sin(p.y * 0.26) * 1.3);
+        float w2 = cos(p.y * 0.48 - uTime * 1.25 + cos(p.x * 0.31) * 1.2);
+        float w3 = sin((p.x * 0.7 - p.y * 0.55) * 0.85 - uTime * 2.25);
+        float w4 = cos((p.x * 0.5 + p.y * 0.8) * 1.3 + uTime * 2.6);
+        vec3 N = normalize(vec3((w1 + w3 * 0.6) * 0.14, 1.0, (w2 + w4 * 0.6) * 0.14));
+
+        // Crystal-clear shallow emerald lagoon -> rich deep tropical ocean
+        float depthT = smoothstep(25.0, 74.0, dist);
+        vec3 shallowCol = vec3(0.11, 0.79, 0.80);
+        vec3 midCol = vec3(0.05, 0.52, 0.68);
+        vec3 deepCol = vec3(0.03, 0.24, 0.44);
+        vec3 waterCol = mix(shallowCol, midCol, smoothstep(0.0, 0.42, depthT));
+        waterCol = mix(waterCol, deepCol, smoothstep(0.38, 1.0, depthT));
+
+        // Underwater sunlit caustics in shallow water
+        float caustic = pow(max(0.0, 0.5 + 0.5 * (w1 * w2 + w3 * 0.5)), 4.0);
+        waterCol += vec3(0.22, 0.42, 0.34) * caustic * (1.0 - depthT) * 0.55;
+
+        // Fresnel sunset sky reflection
+        float fresnel = pow(1.0 - max(dot(viewDir, N), 0.0), 3.2);
+        vec3 skyRefl = mix(vec3(0.32, 0.74, 0.88), vec3(1.0, 0.72, 0.48), smoothstep(-0.2, 0.75, -viewDir.z));
+        vec3 col = mix(waterCol, skyRefl, clamp(fresnel * 0.78 + 0.08, 0.0, 0.86));
+
+        // Blazing golden sunset specular glitter path across wave crests
+        vec3 sunDir = normalize(vec3(28.0, 21.0, -92.0) - vWorldPos);
+        vec3 H = normalize(sunDir + viewDir);
+        float specTight = pow(max(dot(N, H), 0.0), 96.0);
+        float specBroad = pow(max(dot(N, H), 0.0), 14.0);
+        col += vec3(1.0, 0.86, 0.54) * (specTight * 1.45 + specBroad * 0.35);
+
+        // Organic uneven breaking shoreline surf & lace foam
+        float shoreNoise = sin(p.x * 0.19) * 1.4 + cos(p.y * 0.23) * 1.2 + w3 * 0.5;
+        float adjDist = dist + shoreNoise;
+        float surf1 = sin(adjDist * 0.92 - uTime * 2.35);
+        float surf2 = sin(adjDist * 1.65 - uTime * 3.1 + w1);
+        float shoreMask = smoothstep(35.0, 25.2, dist);
+        float foam = shoreMask * (smoothstep(0.45, 0.95, surf1) * 0.75 + smoothstep(0.65, 0.98, surf2) * 0.45);
+        float innerFoam = smoothstep(27.6, 25.0, dist) * (0.65 + 0.35 * sin(uTime * 2.0 + p.x * 0.3));
+        col = mix(col, vec3(0.95, 0.99, 1.0), clamp(foam + innerFoam * 0.65, 0.0, 0.92));
+
+        // Gentle atmospheric coastal haze blending seamlessly into horizon
+        float fogT = smoothstep(68.0, 134.0, dist);
+        col = mix(col, uFogColor, fogT * 0.88);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  const woodPlankMat = new THREE.MeshStandardMaterial({ map: makeWoodPlankTex(), roughness: .78, metalness: .08 });
-  const darkWoodMat = material(0x4f321c, .84, .06);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x766e65, roughness: .9, metalness: .06, flatShading: true });
-  const coralRockMat = new THREE.MeshStandardMaterial({ color: 0x99816a, roughness: .88, metalness: .05, flatShading: true });
-  const wetBaseMat = new THREE.MeshStandardMaterial({ color: 0x4b4743, roughness: .7, metalness: .12, flatShading: true });
-  const frondMat = new THREE.MeshStandardMaterial({ color: 0x2d8a45, roughness: .6, metalness: .04, side: THREE.DoubleSide });
-  const frondTipMat = new THREE.MeshStandardMaterial({ color: 0x46ad56, roughness: .56, metalness: .04, side: THREE.DoubleSide });
-  const coconutMat = material(0x4d3118, .85, .05);
-  const sandbagMat = material(0xc8b084, .92, .04);
-  const sandbagDarkMat = material(0xb1976b, .92, .04);
-  const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffcf75 });
 
-  // Vast animated shader ocean + glossy wet shoreline sand rim
-  const ocean = new THREE.Mesh(new THREE.RingGeometry(25.5, 132, 64), oceanShaderMat);
+  const woodMaps = makeWoodPlankMaps();
+  const woodPlankMat = new THREE.MeshStandardMaterial({ map: woodMaps.map, bumpMap: woodMaps.bump, bumpScale: .06, roughness: .8, metalness: .06 });
+  const darkWoodMat = material(0x4a2f1a, .86, .06);
+  const ropeMat = material(0xcbb382, .94, .02);
+  const barkMat = new THREE.MeshStandardMaterial({ map: makePalmBarkTex(), roughness: .9, metalness: .04 });
+  const frondTex = makePalmFrondTex();
+  const frondMat = new THREE.MeshStandardMaterial({ map: frondTex, alphaTest: .35, roughness: .58, metalness: .04, side: THREE.DoubleSide });
+  const seaGrassTex = makeSeaGrassTex();
+  const seaGrassMat = new THREE.MeshStandardMaterial({ map: seaGrassTex, alphaTest: .35, roughness: .72, metalness: .02, side: THREE.DoubleSide });
+  const rockTexA = makeRockMaps("#8e8374", "#6b6359", "#5c7548");
+  const rockTexB = makeRockMaps("#a88e72", "#7e6a56", "#7d8858");
+  const rockMat = new THREE.MeshStandardMaterial({ map: rockTexA, bumpMap: rockTexA, bumpScale: .12, roughness: .9, metalness: .05, flatShading: true });
+  const coralRockMat = new THREE.MeshStandardMaterial({ map: rockTexB, bumpMap: rockTexB, bumpScale: .12, roughness: .88, metalness: .04, flatShading: true });
+  const wetBaseMat = new THREE.MeshStandardMaterial({ color: 0x3f3c38, roughness: .52, metalness: .16, flatShading: true });
+  const coconutMat = material(0x4a2d14, .84, .06);
+  const burlapTex = makeBurlapTex();
+  const sandbagMat = new THREE.MeshStandardMaterial({ map: burlapTex, bumpMap: burlapTex, bumpScale: .05, color: 0xd9c298, roughness: .94, metalness: .02 });
+  const sandbagDarkMat = new THREE.MeshStandardMaterial({ map: burlapTex, bumpMap: burlapTex, bumpScale: .05, color: 0xbfa478, roughness: .94, metalness: .02 });
+  const thatchMat = new THREE.MeshStandardMaterial({ map: makeThatchTex(), roughness: .94, metalness: .02, side: THREE.DoubleSide });
+  const lanternGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd57e });
+  const warmGlassMat = new THREE.MeshBasicMaterial({ color: 0xffe4a3, transparent: true, opacity: .88 });
+
+  // Vast animated 3D ocean surface
+  const ocean = new THREE.Mesh(oceanGeo, oceanShaderMat);
   ocean.rotation.x = -Math.PI / 2;
-  ocean.position.set(0, -.3, -6);
+  ocean.position.set(0, -.32, -6);
   beachEnvGroup.add(ocean);
 
+  // Glossy wet-sand tidal shelf sloping smoothly into the surf
   const wetSandMat = new THREE.MeshStandardMaterial({
-    map: beachSandTex,
-    color: 0xa68352,
-    roughness: .22,
-    metalness: .24,
+    map: beachSandMaps.map,
+    bumpMap: beachSandMaps.bump,
+    bumpScale: .05,
+    color: 0x9c7b4d,
+    roughness: .2,
+    metalness: .28,
   });
-  const wetShore = new THREE.Mesh(new THREE.RingGeometry(24.8, 29.2, 48), wetSandMat);
+  const wetShore = new THREE.Mesh(new THREE.RingGeometry(24.2, 29.6, 56), wetSandMat);
   wetShore.rotation.x = -Math.PI / 2;
-  wetShore.position.set(0, -.14, 0);
+  wetShore.position.set(0, -.12, 0);
   beachEnvGroup.add(wetShore);
 
-  // Sculpted sandy island slope
-  const islandRim = new THREE.Mesh(new THREE.CylinderGeometry(28.5, 34, .65, 40), beachSandMaterial);
-  islandRim.position.set(0, -.34, 0);
+  // Organic sloped sandy island bank
+  const islandRimGeo = new THREE.CylinderGeometry(28.2, 34.5, .68, 48, 1);
+  const rimPos = islandRimGeo.attributes.position;
+  for (let i = 0; i < rimPos.count; i += 1) {
+    const rx = rimPos.getX(i), rz = rimPos.getZ(i);
+    const a = Math.atan2(rz, rx);
+    const wobble = 1 + Math.sin(a * 5) * .035 + Math.cos(a * 3 + 1) * .025;
+    rimPos.setX(i, rx * wobble);
+    rimPos.setZ(i, rz * wobble);
+  }
+  islandRimGeo.computeVertexNormals();
+  const islandRim = new THREE.Mesh(islandRimGeo, beachSandMaterial);
+  islandRim.position.set(0, -.35, 0);
   beachEnvGroup.add(islandRim);
 
-  // Animated seafoam shoreline waves
-  for (let w = 0; w < 3; w += 1) {
-    const fMat = new THREE.MeshBasicMaterial({ color: 0xebfcff, transparent: true, opacity: .48 - w * .12, depthWrite: false });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(31.8 + w * 4.5, 33.0 + w * 4.5, 48), fMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, -.26 + w * .01, -4);
-    beachEnvGroup.add(ring);
-    beachWaveBands.push({ mesh: ring, mat: fMat, baseR: 1, phase: w * 1.9, baseOpacity: .48 - w * .12 });
-  }
-
-  // Distant volcanic tropical islands on the ocean horizon
-  const islandMat = new THREE.MeshStandardMaterial({ color: 0x26595a, roughness: .9, flatShading: true, fog: true });
-  for (const [ix, iz, r, h] of [[-75, -72, 18, 13], [78, -66, 22, 16], [-85, 48, 16, 10], [82, 54, 15, 11]]) {
-    const peak = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), islandMat);
-    peak.position.set(ix, h * .38 - 1, iz);
+  // Sculpted volcanic tropical archipelago islands on the horizon (layered silhouettes!)
+  const islandMatNear = new THREE.MeshStandardMaterial({ color: 0x2a615c, roughness: .92, flatShading: true });
+  const islandMatFar = new THREE.MeshStandardMaterial({ color: 0x3b6f78, roughness: .95, flatShading: true });
+  for (const [ix, iz, r, h, near] of [
+    [-78, -74, 22, 16, true], [-62, -82, 14, 10, true],
+    [82, -68, 26, 20, true], [65, -78, 15, 11, true],
+    [-92, 42, 24, 15, false], [88, 52, 20, 13, false], [8, 96, 28, 14, false],
+  ]) {
+    const peakGeo = createCraggyRockGeo(ix * .1);
+    const peak = new THREE.Mesh(peakGeo, near ? islandMatNear : islandMatFar);
+    peak.scale.set(r, h, r * .82);
+    peak.position.set(ix, h * .18 - 1.5, iz);
     beachEnvGroup.add(peak);
   }
 
-  // Glowing golden sunset sun + sun reflection shimmer on the water + soft clouds
+  // Radiant golden-hour sun + multi-layer atmospheric glow + soft volumetric clouds
   const sunGroup = new THREE.Group();
-  sunGroup.position.set(26, 20, -92);
+  sunGroup.position.set(28, 21, -92);
   beachEnvGroup.add(sunGroup);
-  sunGroup.add(new THREE.Mesh(new THREE.SphereGeometry(11, 24, 18), new THREE.MeshBasicMaterial({ color: 0xffe5a3, fog: false })));
+  sunGroup.add(new THREE.Mesh(new THREE.SphereGeometry(10.5, 24, 18), new THREE.MeshBasicMaterial({ color: 0xfff0c2, fog: false })));
   sunGroup.add(new THREE.Mesh(
     new THREE.SphereGeometry(15.5, 24, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff9f68, transparent: true, opacity: .24, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+    new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: .3, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
   ));
-  const sunPath = new THREE.Mesh(
-    new THREE.PlaneGeometry(8, 56),
-    new THREE.MeshBasicMaterial({ color: 0xffd588, transparent: true, opacity: .22, depthWrite: false, blending: THREE.AdditiveBlending })
-  );
-  sunPath.rotation.x = -Math.PI / 2;
-  sunPath.rotation.z = -.25;
-  sunPath.position.set(16, -.24, -62);
-  beachEnvGroup.add(sunPath);
+  sunGroup.add(new THREE.Mesh(
+    new THREE.SphereGeometry(23, 20, 14),
+    new THREE.MeshBasicMaterial({ color: 0xff8c5a, transparent: true, opacity: .12, side: THREE.BackSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })
+  ));
 
-  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xfff2e2, transparent: true, opacity: .72, fog: false });
+  const cloudMatTop = new THREE.MeshBasicMaterial({ color: 0xfff5e8, transparent: true, opacity: .78, fog: false });
+  const cloudMatBase = new THREE.MeshBasicMaterial({ color: 0xffc69e, transparent: true, opacity: .55, fog: false });
   const cloudGeo = new THREE.SphereGeometry(1, 10, 8);
-  for (let c = 0; c < 6; c += 1) {
+  for (let c = 0; c < 8; c += 1) {
     const cg = new THREE.Group();
-    const ang = (c / 6) * Math.PI * 2 + .4;
-    cg.position.set(Math.cos(ang) * 74, 24 + (c % 3) * 5, Math.sin(ang) * 74 - 12);
-    for (let p = 0; p < 3; p += 1) {
-      const puff = new THREE.Mesh(cloudGeo, cloudMat);
-      puff.position.set((p - 1) * 3.8, p === 1 ? .9 : 0, (p % 2) * .8);
-      puff.scale.set(4.5 - Math.abs(p - 1) * .9, 2.1, 2.6);
+    const ang = (c / 8) * Math.PI * 2 + .35;
+    const dist = 76 + (c % 3) * 10;
+    cg.position.set(Math.cos(ang) * dist, 23 + (c % 3) * 5.5, Math.sin(ang) * dist - 14);
+    for (let p = 0; p < 5; p += 1) {
+      const puff = new THREE.Mesh(cloudGeo, p === 0 ? cloudMatBase : cloudMatTop);
+      puff.position.set((p - 2) * 3.1, p === 2 ? 1.2 : p === 0 ? -.4 : .3, (p % 2) * 1.1);
+      puff.scale.set(4.8 - Math.abs(p - 2) * .7, 1.9 + (p === 2 ? .6 : 0), 2.8);
       cg.add(puff);
     }
     beachEnvGroup.add(cg);
   }
 
-  // Craggy coastal rock formations (flat-shaded displaced geometry, NEVER smooth egg blobs!)
+  // Helper: Lush crossed coastal sea-grass / fern tuft (grounded around rocks & palms)
+  const grassPlaneGeo = new THREE.PlaneGeometry(1.15, .95);
+  grassPlaneGeo.translate(0, .44, 0);
+  const addGrassTuft = (x, z, scale = 1) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.scale.setScalar(scale);
+    for (let i = 0; i < 3; i += 1) {
+      const blade = new THREE.Mesh(grassPlaneGeo, seaGrassMat);
+      blade.rotation.y = (i / 3) * Math.PI + (x + z) * .2;
+      g.add(blade);
+    }
+    beachEnvGroup.add(g);
+  };
+
+  // Helper: Multi-layered stratified coastal boulder formation + perimeter grass tufts
   const rockVariants = [createCraggyRockGeo(1.1), createCraggyRockGeo(3.7), createCraggyRockGeo(6.4)];
   const addRockCover = (x, z, rx, ry, rz, rotY = 0, useCoral = false) => {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
     const base = new THREE.Mesh(rockVariants[0], wetBaseMat);
-    base.scale.set(rx * 1.06, ry * .32, rz * 1.06);
+    base.scale.set(rx * 1.08, ry * .34, rz * 1.08);
     base.position.y = ry * .12;
     g.add(base);
     const main = new THREE.Mesh(rockVariants[1], useCoral ? coralRockMat : rockMat);
-    main.scale.set(rx * .88, ry * .78, rz * .88);
+    main.scale.set(rx * .9, ry * .8, rz * .9);
     main.position.y = ry * .42;
     g.add(main);
     const spire = new THREE.Mesh(rockVariants[2], useCoral ? rockMat : coralRockMat);
-    spire.scale.set(rx * .5, ry * .62, rz * .52);
-    spire.position.set(rx * .38, ry * .32, -rz * .22);
+    spire.scale.set(rx * .54, ry * .68, rz * .54);
+    spire.position.set(rx * .38, ry * .35, -rz * .24);
     g.add(spire);
+    const sideRock = new THREE.Mesh(rockVariants[0], useCoral ? coralRockMat : rockMat);
+    sideRock.scale.set(rx * .44, ry * .38, rz * .46);
+    sideRock.position.set(-rx * .46, ry * .18, rz * .3);
+    g.add(sideRock);
     beachEnvGroup.add(g);
-    shootableSurfaces.push(base, main, spire);
+    shootableSurfaces.push(base, main, spire, sideRock);
+    addGrassTuft(x + rx * .72, z + rz * .52, .9);
+    addGrassTuft(x - rx * .68, z - rz * .45, .75);
     beachObstacles.push({
       minX: x - rx * .85,
       maxX: x + rx * .85,
@@ -2081,36 +2433,24 @@ let beachOceanUniforms = null;
     });
   };
 
-  // Real arching tropical palm tree with drooping multi-segment fronds & coconuts
-  const buildPalmFrond = (mat) => {
-    const frond = new THREE.Group();
-    const seg1 = new THREE.Mesh(new THREE.ConeGeometry(.34, 1.5, 4), mat);
-    seg1.scale.set(1.8, 1, .14);
-    seg1.rotation.x = Math.PI * .38;
-    seg1.position.set(0, .28, .65);
-    frond.add(seg1);
-    const seg2 = new THREE.Mesh(new THREE.ConeGeometry(.28, 1.7, 4), mat);
-    seg2.scale.set(1.7, 1, .12);
-    seg2.rotation.x = Math.PI * .64;
-    seg2.position.set(0, .14, 1.85);
-    frond.add(seg2);
-    const seg3 = new THREE.Mesh(new THREE.ConeGeometry(.18, 1.3, 4), frondTipMat);
-    seg3.scale.set(1.5, 1, .1);
-    seg3.rotation.x = Math.PI * .84;
-    seg3.position.set(0, -.42, 2.95);
-    frond.add(seg3);
-    return frond;
-  };
-  const addPalmTree = (x, z, height = 6.2, lean = .14, collidable = true) => {
+  // Helper: AAA Curved Botanical Coconut Palm Tree (feathered alpha-cutout curved fronds + coconuts + root mound!)
+  const curvedFrondGeo = createCurvedFrondGeo();
+  const addPalmTree = (x, z, height = 6.8, lean = .13, rotY = 0, collidable = true) => {
     const tree = new THREE.Group();
     tree.position.set(x, 0, z);
-    const segs = 6;
+    tree.rotation.y = rotY;
+    // Flared sandy root base
+    const rootMound = new THREE.Mesh(new THREE.ConeGeometry(.78, .42, 10), beachSandMaterial);
+    rootMound.position.y = .18;
+    tree.add(rootMound);
+    const segs = 8;
     let curX = 0, curY = 0;
     const segH = height / segs;
     for (let s = 0; s < segs; s += 1) {
-      const rBot = .32 - s * .034;
-      const rTop = .26 - s * .034;
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH + .08, 8), s % 2 === 0 ? woodPlankMat : darkWoodMat);
+      const t = s / (segs - 1);
+      const rBot = .34 - t * .15 + (s === 0 ? .09 : 0);
+      const rTop = .29 - t * .14;
+      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, segH + .1, 9), barkMat);
       const tilt = lean * (s + 1);
       seg.position.set(curX + Math.sin(tilt) * segH * .5, curY + segH * .5, 0);
       seg.rotation.z = -tilt;
@@ -2121,73 +2461,96 @@ let beachOceanUniforms = null;
     const crown = new THREE.Group();
     crown.position.set(curX, curY, 0);
     tree.add(crown);
-    for (let c = 0; c < 3; c += 1) {
-      const nut = new THREE.Mesh(new THREE.SphereGeometry(.16, 8, 6), coconutMat);
-      const ca = (c / 3) * Math.PI * 2;
-      nut.position.set(Math.cos(ca) * .22, -.16, Math.sin(ca) * .22);
+    // 4 nestled coconuts under the crown
+    for (let c = 0; c < 4; c += 1) {
+      const nut = new THREE.Mesh(new THREE.SphereGeometry(.17, 8, 6), coconutMat);
+      nut.scale.set(.9, 1.15, .9);
+      const ca = (c / 4) * Math.PI * 2 + .3;
+      nut.position.set(Math.cos(ca) * .24, -.16, Math.sin(ca) * .24);
       crown.add(nut);
     }
-    for (let f = 0; f < 9; f += 1) {
-      const frond = buildPalmFrond(f % 2 === 0 ? frondMat : frondTipMat);
-      frond.rotation.y = (f / 9) * Math.PI * 2 + (f % 2) * .15;
-      frond.rotation.x = (f % 3 - 1) * .1;
+    // 11 lush arching feathered fronds (2 tiers: lower wider + upper sunlit)
+    for (let f = 0; f < 11; f += 1) {
+      const isUpper = f >= 6;
+      const frond = new THREE.Mesh(curvedFrondGeo, frondMat);
+      const countInTier = isUpper ? 5 : 6;
+      const idx = isUpper ? f - 6 : f;
+      frond.rotation.y = (idx / countInTier) * Math.PI * 2 + (isUpper ? .45 : 0);
+      frond.rotation.x = isUpper ? -.26 : .08;
+      frond.scale.setScalar(isUpper ? .82 : 1.05);
       crown.add(frond);
     }
     beachPalmCrowns.push({ crown, phase: x * .3 + z * .2 });
     beachEnvGroup.add(tree);
+    addGrassTuft(x + .55, z + .45, .85);
     if (collidable) {
       beachObstacles.push({ minX: x - .45, maxX: x + .45, minZ: z - .45, maxZ: z + .45, height });
     }
   };
 
-  // Staggered woven sandbag bunker + wooden stakes (NOT giant hotdogs!)
+  // Helper: Woven burlap sandbag bunker with wooden stakes
   const bagGeo = new THREE.SphereGeometry(.42, 8, 6);
-  bagGeo.scale(1.45, .58, .92);
+  bagGeo.scale(1.48, .56, .92);
   const addSandbagWall = (x, z, len = 3.6, rotY = 0) => {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
-    const cols = Math.max(3, Math.round(len / .95));
+    const cols = Math.max(3, Math.round(len / .92));
     for (let row = 0; row < 3; row += 1) {
       const count = row === 2 ? cols - 1 : cols;
       for (let c = 0; c < count; c += 1) {
-        const bx = (c - (count - 1) * .5) * .92;
+        const bx = (c - (count - 1) * .5) * .9;
         const bag = new THREE.Mesh(bagGeo, (row + c) % 2 === 0 ? sandbagMat : sandbagDarkMat);
-        bag.position.set(bx, .22 + row * .36, (row % 2 - .5) * .12);
+        bag.position.set(bx, .22 + row * .35, (row % 2 - .5) * .12);
+        bag.rotation.y = ((row + c) % 3 - 1) * .06;
         g.add(bag);
         shootableSurfaces.push(bag);
       }
     }
-    for (const sx of [-len * .48, len * .48]) {
-      const stake = new THREE.Mesh(new THREE.CylinderGeometry(.07, .09, 1.25, 7), darkWoodMat);
-      stake.position.set(sx, .62, .25);
+    for (const sx of [-len * .48, 0, len * .48]) {
+      const stake = new THREE.Mesh(new THREE.CylinderGeometry(.065, .085, 1.32, 7), darkWoodMat);
+      stake.position.set(sx, .65, .26);
       g.add(stake);
     }
     beachEnvGroup.add(g);
+    addGrassTuft(x + .9, z + .55, .75);
     const halfX = Math.abs(Math.cos(rotY)) * (len * .5 + .4) + Math.abs(Math.sin(rotY)) * .55;
     const halfZ = Math.abs(Math.sin(rotY)) * (len * .5 + .4) + Math.abs(Math.cos(rotY)) * .55;
     beachObstacles.push({ minX: x - halfX, maxX: x + halfX, minZ: z - halfZ, maxZ: z + halfZ, height: 1.35 });
   };
 
-  // Striped beach umbrella + wooden lounger
-  const addUmbrella = (x, z, c1, c2) => {
+  // Helper: Striped coastal umbrella (angled naturally with under-ribs)
+  const addUmbrella = (x, z, c1, c2, tiltZ = .08) => {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.055, .065, 3.1, 8), darkWoodMat);
-    pole.position.y = 1.55;
+    g.rotation.z = tiltZ;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.05, .06, 3.15, 8), darkWoodMat);
+    pole.position.y = 1.58;
     g.add(pole);
     const canopyMat = new THREE.MeshStandardMaterial({ map: makeUmbrellaTex(c1, c2), roughness: .72, side: THREE.DoubleSide });
-    const canopy = new THREE.Mesh(new THREE.ConeGeometry(2.15, .82, 12, 1, true), canopyMat);
-    canopy.position.y = 3.05;
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(2.25, .78, 16, 1, true), canopyMat);
+    canopy.position.y = 3.08;
     g.add(canopy);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(.1, 8, 6), darkWoodMat);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(.09, 8, 6), darkWoodMat);
     cap.position.y = 3.48;
     g.add(cap);
     beachEnvGroup.add(g);
     beachObstacles.push({ minX: x - .25, maxX: x + .25, minZ: z - .25, maxZ: z + .25, height: 3.1 });
   };
 
-  // Craggy coastal rock formations
+  // Helper: Natural sagging catenary rope between two posts
+  const addCatenaryRope = (x1, y1, z1, x2, y2, z2, sag = .2, radius = .038, mat = ropeMat) => {
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(x1, y1, z1),
+      new THREE.Vector3((x1 + x2) * .5, (y1 + y2) * .5 - sag, (z1 + z2) * .5),
+      new THREE.Vector3(x2, y2, z2),
+    );
+    const rope = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, radius, 5, false), mat);
+    beachEnvGroup.add(rope);
+    return curve;
+  };
+
+  // --- COMBAT COVER (Craggy Coastal Cliffs + Woven Sandbag Bunkers) ---
   addRockCover(-10, 10, 2.7, 2.2, 1.8, .3, false);
   addRockCover(10, 11, 1.9, 2.0, 2.7, -.4, true);
   addRockCover(-12, -8, 2.0, 3.4, 3.2, .2, false);
@@ -2197,150 +2560,246 @@ let beachOceanUniforms = null;
   addSandbagWall(5.4, 4.5, 3.1, -.3);
   addRockCover(18, 1, 1.6, 2.4, 3.1, .15, true);
 
-  // Palm trees & striped beach umbrellas
-  addPalmTree(-19, 17, 6.6, .12, true);
-  addPalmTree(19, 17, 6.2, -.13, true);
-  addPalmTree(-19, -17, 6.8, .11, true);
-  addPalmTree(19, -17, 6.4, -.12, true);
-  addPalmTree(-22, 2, 5.8, .14, true);
-  addPalmTree(22, -4, 6.0, -.14, true);
-  addPalmTree(-27, 11, 7.2, .16, false);
-  addPalmTree(28, 9, 7.0, -.16, false);
-  addPalmTree(-28, -10, 6.8, .14, false);
-  addPalmTree(28, -13, 7.4, -.14, false);
+  // --- BOTANICAL PALM TREES (Inside & framing the outer sandy dunes) ---
+  addPalmTree(-19, 17, 7.0, .11, .4, true);
+  addPalmTree(19, 17, 6.6, .12, 2.7, true);
+  addPalmTree(-19, -17, 7.2, .10, -.5, true);
+  addPalmTree(19, -17, 6.8, .11, 3.4, true);
+  addPalmTree(-22, 2, 6.2, .13, .1, true);
+  addPalmTree(22, -4, 6.5, .13, 3.1, true);
+  // Outer shoreline & scenic palms
+  addPalmTree(-26.5, 11, 7.6, .14, .2, false);
+  addPalmTree(27.5, 9, 7.3, .14, 2.9, false);
+  addPalmTree(-27, -10, 7.1, .13, -.3, false);
+  addPalmTree(27.5, -13, 7.8, .13, 3.2, false);
+  addPalmTree(-14, 26.5, 6.9, .14, 1.4, false);
+  addPalmTree(15, 26.8, 7.2, .14, 1.8, false);
 
-  addUmbrella(-15, 13, "#ff4d5a", "#fff7eb");
-  addUmbrella(14.5, 14, "#2ab7ca", "#fff7eb");
+  // --- BEACH UMBRELLAS, WOODEN LOUNGERS & SURFBOARDS ---
+  addUmbrella(-15, 13, "#ff4d5a", "#fff7eb", .08);
+  addUmbrella(14.5, 14, "#1fb6c8", "#fff7eb", -.07);
+  addUmbrella(-16.5, -13.5, "#ff9f43", "#fff7eb", .06);
 
-  // Coastal loungers & colorful surfboards beside the umbrellas
-  const addLounger = (x, z, rotY, stripeColor) => {
+  const addLounger = (x, z, rotY, towelColor) => {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
-    const frame = new THREE.Mesh(new RoundedBoxGeometry(.85, .14, 1.95, 1, .03), woodPlankMat);
+    const frame = new THREE.Mesh(new RoundedBoxGeometry(.85, .12, 1.95, 1, .03), woodPlankMat);
     frame.position.set(0, .24, 0);
     g.add(frame);
-    const back = new THREE.Mesh(new RoundedBoxGeometry(.82, .12, .78, 1, .03), material(stripeColor, .75, .05));
-    back.position.set(0, .48, -.68);
-    back.rotation.x = .52;
-    g.add(back);
+    const cushion = new THREE.Mesh(new RoundedBoxGeometry(.76, .08, 1.82, 1, .025), material(0xfff4e0, .82, .02));
+    cushion.position.set(0, .32, 0);
+    g.add(cushion);
+    const towel = new THREE.Mesh(new RoundedBoxGeometry(.78, .05, .86, 1, .02), material(towelColor, .85, .02));
+    towel.position.set(0, .54, -.64);
+    towel.rotation.x = .5;
+    g.add(towel);
     beachEnvGroup.add(g);
   };
-  const addSurfboard = (x, z, rotY, colorHex) => {
-    const board = new THREE.Mesh(new THREE.SphereGeometry(.38, 10, 8), material(colorHex, .25, .25));
-    board.scale.set(1, 2.9, .14);
-    board.position.set(x, 1.05, z);
-    board.rotation.set(-.18, rotY, .12);
-    beachEnvGroup.add(board);
+  const addSurfboard = (x, z, rotY, colorHex, stripeHex) => {
+    const g = new THREE.Group();
+    g.position.set(x, 1.05, z);
+    g.rotation.set(-.18, rotY, .12);
+    const board = new THREE.Mesh(new THREE.SphereGeometry(.38, 12, 10), material(colorHex, .22, .25));
+    board.scale.set(1, 2.95, .14);
+    g.add(board);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(.09, 1.85, .12), material(stripeHex, .3, .1));
+    g.add(stripe);
+    beachEnvGroup.add(g);
   };
   addLounger(-16.5, 12.2, .45, 0xff5a6a);
-  addLounger(16.2, 13.0, -.5, 0x2ab7ca);
-  addSurfboard(-13.8, 13.6, .35, 0xffc64d);
-  addSurfboard(13.2, 14.4, -.4, 0x3df5e0);
+  addLounger(16.2, 13.0, -.5, 0x1fb6c8);
+  addSurfboard(-13.8, 13.6, .35, 0xffc64d, 0xffffff);
+  addSurfboard(13.2, 14.4, -.4, 0x2de0cc, 0xff5a6a);
 
-  // Scattered starfish, shells & shoreline pebbles across the sand
+  // --- SCATTERED STARFISH, SHELLS, DRIFTWOOD & COASTAL GRASS ---
   const starfishGeo = new THREE.ConeGeometry(.18, .05, 5);
   const starMat = material(0xff6b57, .7, .05);
   const shellMat = material(0xfff1dc, .45, .1);
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < 24; i += 1) {
     const a = i * 2.39996;
-    const r = 7 + (i % 6) * 3.1;
+    const r = 6.5 + (i % 7) * 2.9;
     const sx = Math.cos(a) * r;
     const sz = Math.sin(a) * r;
     const prop = new THREE.Mesh(i % 3 === 0 ? starfishGeo : rockVariants[0], i % 3 === 0 ? starMat : shellMat);
     prop.position.set(sx, .03, sz);
-    if (i % 3 !== 0) prop.scale.set(.16, .08, .13);
+    if (i % 3 !== 0) prop.scale.set(.15, .07, .12);
     prop.rotation.y = a;
     beachEnvGroup.add(prop);
+    if (i % 4 === 0 && r > 17) addGrassTuft(sx, sz, .75);
   }
 
-  // Warm beachside campfire near the pier entrance
+  // --- STONE-RINGED BEACH CAMPFIRE WITH CHARRED LOGS & RISING SPARKS ---
   const fireGroup = new THREE.Group();
   fireGroup.position.set(-13.5, 0, -21.5);
-  for (let s = 0; s < 6; s += 1) {
-    const a = (s / 6) * Math.PI * 2;
-    const stone = new THREE.Mesh(rockVariants[0], wetBaseMat);
-    stone.scale.set(.26, .18, .22);
-    stone.position.set(Math.cos(a) * .55, .08, Math.sin(a) * .55);
+  for (let s = 0; s < 8; s += 1) {
+    const a = (s / 8) * Math.PI * 2;
+    const stone = new THREE.Mesh(rockVariants[s % 3], wetBaseMat);
+    stone.scale.set(.26, .17, .22);
+    stone.position.set(Math.cos(a) * .62, .08, Math.sin(a) * .62);
     fireGroup.add(stone);
   }
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8c2b, transparent: true, opacity: .9 });
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(.34, .85, 6), flameMat);
-  flame.position.y = .45;
-  fireGroup.add(flame);
-  beachFireEmbers.push({ mesh: flame, mat: flameMat });
+  for (let l = 0; l < 3; l += 1) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(.07, .08, .95, 7), darkWoodMat);
+    log.position.set(0, .14, 0);
+    log.rotation.set(Math.PI / 2 - .22, (l / 3) * Math.PI, 0);
+    fireGroup.add(log);
+  }
+  const outerFlameMat = new THREE.MeshBasicMaterial({ color: 0xff6e1a, transparent: true, opacity: .88 });
+  const innerFlameMat = new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: .94 });
+  const outerFlame = new THREE.Mesh(new THREE.ConeGeometry(.38, .95, 7), outerFlameMat);
+  outerFlame.position.y = .48;
+  const innerFlame = new THREE.Mesh(new THREE.ConeGeometry(.2, .62, 6), innerFlameMat);
+  innerFlame.position.y = .38;
+  fireGroup.add(outerFlame, innerFlame);
+  beachFireEmbers.push({ mesh: outerFlame, mat: outerFlameMat }, { mesh: innerFlame, mat: innerFlameMat });
+  const sparkGeo = new THREE.SphereGeometry(.045, 5, 5);
+  for (let sp = 0; sp < 6; sp += 1) {
+    const sMat = new THREE.MeshBasicMaterial({ color: 0xffc65c, transparent: true, opacity: .9 });
+    const spark = new THREE.Mesh(sparkGeo, sMat);
+    fireGroup.add(spark);
+    beachEmberSparks.push({ mesh: spark, mat: sMat, phase: sp * 1.15 });
+  }
   beachEnvGroup.add(fireGroup);
 
-  // Soaring coastal seagulls high over the ocean
+  // --- ICONIC COASTAL WATCHTOWER / LIFEGUARD OUTPOST (Scenic SE Landmark!) ---
+  const tower = new THREE.Group();
+  tower.position.set(29.5, -.1, 20.5);
+  tower.rotation.y = -.65;
+  for (const [tx, tz] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(.14, .18, 5.2, 8), darkWoodMat);
+    leg.position.set(tx, 2.5, tz);
+    tower.add(leg);
+  }
+  const deck = new THREE.Mesh(new RoundedBoxGeometry(4.2, .26, 4.2, 1, .04), woodPlankMat);
+  deck.position.y = 4.2;
+  tower.add(deck);
+  const cabin = new THREE.Mesh(new RoundedBoxGeometry(2.9, 2.1, 2.9, 1, .05), material(0xefe6d5, .75, .04));
+  cabin.position.y = 5.35;
+  tower.add(cabin);
+  const windowBand = new THREE.Mesh(new THREE.BoxGeometry(3.0, .75, 3.0), warmGlassMat);
+  windowBand.position.y = 5.6;
+  tower.add(windowBand);
+  const towerRoof = new THREE.Mesh(new THREE.ConeGeometry(3.4, 1.65, 4), thatchMat);
+  towerRoof.rotation.y = Math.PI / 4;
+  towerRoof.position.y = 7.25;
+  tower.add(towerRoof);
+  const beaconArm = new THREE.Group();
+  beaconArm.position.y = 8.15;
+  const beaconBulb = new THREE.Mesh(new THREE.SphereGeometry(.26, 10, 8), lanternGlowMat);
+  const beaconCone = new THREE.Mesh(
+    new THREE.ConeGeometry(1.1, 7.5, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffe49c, transparent: true, opacity: .14, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+  );
+  beaconCone.rotation.z = Math.PI / 2;
+  beaconCone.position.x = 3.8;
+  beaconArm.add(beaconBulb, beaconCone);
+  tower.add(beaconArm);
+  beachLighthouseBeacon = beaconArm;
+  // Red rescue lifebuoy mounted on tower railing
+  const buoy = new THREE.Mesh(new THREE.TorusGeometry(.36, .1, 8, 16), material(0xff4252, .45, .1));
+  buoy.position.set(-1.55, 4.75, 1.55);
+  tower.add(buoy);
+  beachEnvGroup.add(tower);
+
+  // --- ANCHORED TROPICAL SAILBOATS BOBBING IN THE TURQUOISE LAGOON ---
+  const addSailboat = (x, z, rotY, hullHex, sailHex) => {
+    const boat = new THREE.Group();
+    boat.position.set(x, -.18, z);
+    boat.rotation.y = rotY;
+    const hull = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), material(hullHex, .35, .18));
+    hull.scale.set(1.0, .48, 2.65);
+    hull.position.y = .15;
+    boat.add(hull);
+    const boatDeck = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, .16, 12), woodPlankMat);
+    boatDeck.scale.set(.92, 1, 2.35);
+    boatDeck.position.y = .42;
+    boat.add(boatDeck);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(.06, .08, 5.2, 8), darkWoodMat);
+    mast.position.set(0, 2.9, .1);
+    boat.add(mast);
+    const sailGeo = new THREE.BufferGeometry();
+    sailGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([
+      0, 5.3, .1,   0, 1.15, .1,   0, 1.4, -2.55,
+    ]), 3));
+    sailGeo.computeVertexNormals();
+    const sail = new THREE.Mesh(sailGeo, new THREE.MeshStandardMaterial({ color: sailHex, roughness: .75, side: THREE.DoubleSide }));
+    boat.add(sail);
+    const jibGeo = new THREE.BufferGeometry();
+    jibGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array([
+      0, 4.8, .1,   0, 1.35, .1,   0, 1.1, 2.35,
+    ]), 3));
+    jibGeo.computeVertexNormals();
+    const jib = new THREE.Mesh(jibGeo, new THREE.MeshStandardMaterial({ color: 0xfff4e0, roughness: .78, side: THREE.DoubleSide }));
+    boat.add(jib);
+    beachEnvGroup.add(boat);
+    beachBoats.push({ group: boat, baseY: -.18, baseRotY: rotY, phase: x * .12 + z * .09 });
+  };
+  addSailboat(-46, -24, .55, 0xf4f7fa, 0xfff8eb);
+  addSailboat(48, -32, -1.1, 0x224c68, 0xffd28a);
+
+  // --- SOARING COASTAL SEAGULLS ---
   const gullWingMat = material(0xf7fbff, .6, .05);
-  for (let gIdx = 0; gIdx < 4; gIdx += 1) {
+  for (let gIdx = 0; gIdx < 5; gIdx += 1) {
     const gull = new THREE.Group();
-    const lw = new THREE.Mesh(new THREE.ConeGeometry(.14, .75, 4), gullWingMat);
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(.07, .28, 4, 6), gullWingMat);
+    body.rotation.x = Math.PI / 2;
+    const lw = new THREE.Mesh(new THREE.ConeGeometry(.14, .82, 4), gullWingMat);
     lw.rotation.z = Math.PI * .42;
-    lw.position.x = -.32;
-    const rw = new THREE.Mesh(new THREE.ConeGeometry(.14, .75, 4), gullWingMat);
+    lw.position.x = -.36;
+    const rw = new THREE.Mesh(new THREE.ConeGeometry(.14, .82, 4), gullWingMat);
     rw.rotation.z = -Math.PI * .42;
-    rw.position.x = .32;
-    gull.add(lw, rw);
+    rw.position.x = .36;
+    gull.add(body, lw, rw);
     beachEnvGroup.add(gull);
-    beachSeagulls.push({ group: gull, lw, rw, angle: gIdx * 1.55, radius: 36 + gIdx * 5, height: 14 + (gIdx % 2) * 3 });
+    beachSeagulls.push({ group: gull, lw, rw, angle: gIdx * 1.26, radius: 34 + gIdx * 5.5, height: 13 + (gIdx % 3) * 3 });
   }
 
-  // Thatched tropical pier roof beams over the Auxiliary Platform
-  const thatchMat = material(0xb58d4c, .92, .02);
-  for (const pz of [-48, -31]) {
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, 29, 8), darkWoodMat);
-    beam.rotation.z = Math.PI / 2;
-    beam.position.set(0, 4.5, pz);
-    beachEnvGroup.add(beam);
-  }
-  for (const px of [-14, 0, 14]) {
-    const sideBeam = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, 17.5, 8), darkWoodMat);
-    sideBeam.rotation.x = Math.PI / 2;
-    sideBeam.position.set(px, 4.5, -39.5);
-    beachEnvGroup.add(sideBeam);
-  }
-  const canopyRoof = new THREE.Mesh(new THREE.ConeGeometry(16, 2.2, 4, 1, true), thatchMat);
-  canopyRoof.scale.set(1.2, 1, .75);
-  canopyRoof.rotation.y = Math.PI / 4;
-  canopyRoof.position.set(0, 5.6, -39.5);
-  beachEnvGroup.add(canopyRoof);
-
-  // Warm tiki lantern posts & coastal rope-post perimeter
+  // --- COASTAL ROPE-POST PERIMETER & WARM TIKI LANTERNS ---
   for (const [lx, lz] of [[-16, 15], [15, 15], [-16, -15], [15, -15]]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(.12, .16, 1.7, 8), darkWoodMat);
-    post.position.set(lx, .85, lz);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(.12, .16, 1.85, 8), darkWoodMat);
+    post.position.set(lx, .92, lz);
     beachEnvGroup.add(post);
-    const lantern = new THREE.Mesh(new THREE.SphereGeometry(.22, 10, 8), lanternGlowMat);
-    lantern.position.set(lx, 1.82, lz);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(.34, .28, 6), thatchMat);
+    cap.position.set(lx, 2.1, lz);
+    beachEnvGroup.add(cap);
+    const lantern = new THREE.Mesh(new THREE.SphereGeometry(.2, 10, 8), lanternGlowMat);
+    lantern.position.set(lx, 1.88, lz);
     beachEnvGroup.add(lantern);
   }
   for (let p = -20; p <= 20; p += 5) {
     for (const side of [-1, 1]) {
       if (side > 0 || Math.abs(Math.abs(p) - 10) > 2.6) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(.14, .18, 1.15, 8), darkWoodMat);
-        post.position.set(p, .55, side * 24.5);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(.13, .17, 1.2, 8), darkWoodMat);
+        post.position.set(p, .58, side * 24.5);
         beachEnvGroup.add(post);
-        const rail = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 5.1, 6), sandbagMat);
-        rail.rotation.z = Math.PI / 2;
-        rail.position.set(p, .85, side * 24.5);
-        beachEnvGroup.add(rail);
+        if (p < 20 && (side > 0 || Math.abs(Math.abs(p + 2.5) - 8.25) > 2.4)) {
+          addCatenaryRope(p, .92, side * 24.5, p + 5, .92, side * 24.5, .18);
+        }
       }
-      const sidePost = new THREE.Mesh(new THREE.CylinderGeometry(.14, .18, 1.15, 8), darkWoodMat);
-      sidePost.position.set(side * 24.5, .55, p);
+      const sidePost = new THREE.Mesh(new THREE.CylinderGeometry(.13, .17, 1.2, 8), darkWoodMat);
+      sidePost.position.set(side * 24.5, .58, p);
       beachEnvGroup.add(sidePost);
-      const sideRail = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 5.1, 6), sandbagMat);
-      sideRail.rotation.x = Math.PI / 2;
-      sideRail.position.set(side * 24.5, .85, p);
-      beachEnvGroup.add(sideRail);
+      if (p < 20) {
+        addCatenaryRope(side * 24.5, .92, p, side * 24.5, .92, p + 5, .18);
+      }
     }
   }
 
-  // Weathered wood-plank pier on the Auxiliary Platform & bridges (5 Taming Machines + Slot Machine)
+  // --- WEATHERED TIMBER PIER & THATCHED TIKI-TECH CANOPY (5 Taming Machines + Slot Machine) ---
   const pierDeck = new THREE.Mesh(new THREE.PlaneGeometry(31.8, 20.2), woodPlankMat);
   pierDeck.rotation.x = -Math.PI / 2;
   pierDeck.position.set(0, .016, -39.25);
   beachEnvGroup.add(pierDeck);
+
+  // Heavy pier pilings plunging into the turquoise lagoon around the Auxiliary Platform
+  for (const px of [-15.8, -8, 0, 8, 15.8]) {
+    for (const pz of [-49.2, -29.8]) {
+      const piling = new THREE.Mesh(new THREE.CylinderGeometry(.26, .3, 2.2, 8), darkWoodMat);
+      piling.position.set(px, -.55, pz);
+      beachEnvGroup.add(piling);
+    }
+  }
   for (const bx of [-8.25, 8.25]) {
     const bridgeWood = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 8.4), woodPlankMat);
     bridgeWood.rotation.x = -Math.PI / 2;
@@ -2348,26 +2807,55 @@ let beachOceanUniforms = null;
     beachEnvGroup.add(bridgeWood);
     for (const rx of [bx - 1.72, bx + 1.72]) {
       for (const rz of [-22.6, -26.1, -29.6]) {
-        const bPost = new THREE.Mesh(new THREE.CylinderGeometry(.12, .14, 1.1, 8), darkWoodMat);
-        bPost.position.set(rx, .55, rz);
+        const bPost = new THREE.Mesh(new THREE.CylinderGeometry(.13, .15, 1.15, 8), darkWoodMat);
+        bPost.position.set(rx, .56, rz);
         beachEnvGroup.add(bPost);
       }
-      const rope = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 7.2, 6), sandbagMat);
-      rope.rotation.x = Math.PI / 2;
-      rope.position.set(rx, .92, -26.1);
-      beachEnvGroup.add(rope);
+      addCatenaryRope(rx, .94, -22.6, rx, .94, -26.1, .14);
+      addCatenaryRope(rx, .94, -26.1, rx, .94, -29.6, .14);
+    }
+  }
+
+  // Exposed timber rafters + hipped thatched roof + warm Edison string-light festoons!
+  const pierCols = [[-14, -48], [0, -48], [14, -48], [-14, -31], [0, -31], [14, -31]];
+  for (const [px, pz] of pierCols) {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(.2, .25, 4.7, 8), darkWoodMat);
+    col.position.set(px, 2.35, pz);
+    beachEnvGroup.add(col);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(.2, 10, 8), lanternGlowMat);
+    lamp.position.set(px, 4.42, pz);
+    beachEnvGroup.add(lamp);
+  }
+  for (const pz of [-48, -31]) {
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, 29, 8), darkWoodMat);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.set(0, 4.6, pz);
+    beachEnvGroup.add(beam);
+    // Warm hanging string-light festoon along south & north pier eaves
+    const wireCurve = addCatenaryRope(-14, 4.45, pz, 0, 4.45, pz, .55, .02, darkWoodMat);
+    const wireCurve2 = addCatenaryRope(0, 4.45, pz, 14, 4.45, pz, .55, .02, darkWoodMat);
+    const bulbGeo = new THREE.SphereGeometry(.11, 7, 6);
+    for (const curve of [wireCurve, wireCurve2]) {
+      for (let b = 1; b <= 5; b += 1) {
+        const pt = curve.getPoint(b / 6);
+        const bulb = new THREE.Mesh(bulbGeo, lanternGlowMat);
+        bulb.position.copy(pt);
+        bulb.position.y -= .08;
+        beachEnvGroup.add(bulb);
+      }
     }
   }
   for (const px of [-14, 0, 14]) {
-    for (const pz of [-48, -31]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(.2, .24, 4.6, 8), darkWoodMat);
-      col.position.set(px, 2.3, pz);
-      beachEnvGroup.add(col);
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(.2, 10, 8), lanternGlowMat);
-      bulb.position.set(px, 4.4, pz);
-      beachEnvGroup.add(bulb);
-    }
+    const sideBeam = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, 17.5, 8), darkWoodMat);
+    sideBeam.rotation.x = Math.PI / 2;
+    sideBeam.position.set(px, 4.6, -39.5);
+    beachEnvGroup.add(sideBeam);
   }
+  const canopyRoof = new THREE.Mesh(new THREE.ConeGeometry(16.4, 2.5, 4, 1, true), thatchMat);
+  canopyRoof.scale.set(1.22, 1, .78);
+  canopyRoof.rotation.y = Math.PI / 4;
+  canopyRoof.position.set(0, 5.85, -39.5);
+  beachEnvGroup.add(canopyRoof);
 })();
 
 function applyArenaMap(mapId = "orbital") {
@@ -2383,16 +2871,19 @@ function applyArenaMap(mapId = "orbital") {
   auxiliaryFloor.material = isBeach ? beachSandMaterial : groundMaterial;
 
   if (isBeach) {
-    scene.background = new THREE.Color(0x3a8fb5);
-    scene.fog.color.setHex(0x529cb8);
-    skyDome.material.uniforms.topColor.value.setHex(0x1b6ca8);
-    skyDome.material.uniforms.midColor.value.setHex(0x4ec4e8);
-    skyDome.material.uniforms.horizonColor.value.setHex(0xffb478);
-    skyDome.material.uniforms.glowColor.value.setHex(0xffdf9e);
-    skyDome.material.uniforms.accentColor.value.setHex(0xff7a6e);
-    hemisphereLight.color.setHex(0xfff1d6);
-    hemisphereLight.groundColor.setHex(0x7c6244);
-    moonLight.color.setHex(0xffe6ba);
+    scene.background = new THREE.Color(0x4a9ab8);
+    scene.fog.color.setHex(0x63acc4);
+    skyDome.material.uniforms.topColor.value.setHex(0x165e9e);
+    skyDome.material.uniforms.midColor.value.setHex(0x4cb8db);
+    skyDome.material.uniforms.horizonColor.value.setHex(0xffb97a);
+    skyDome.material.uniforms.glowColor.value.setHex(0xffe5a8);
+    skyDome.material.uniforms.accentColor.value.setHex(0xff876b);
+    hemisphereLight.color.setHex(0xffe9cc);
+    hemisphereLight.groundColor.setHex(0x9a754c);
+    moonLight.color.setHex(0xffddb0);
+    moonLight.position.set(28, 22, -62);
+    moonLight.intensity = 2.65;
+    if (worldParticles?.material) worldParticles.material.color.setHex(0xffe8b0);
   } else {
     scene.background = new THREE.Color(0x030712);
     scene.fog.color.setHex(0x060d1c);
@@ -2404,6 +2895,22 @@ function applyArenaMap(mapId = "orbital") {
     hemisphereLight.color.setHex(0xc2ecff);
     hemisphereLight.groundColor.setHex(0x1c2838);
     moonLight.color.setHex(0xd5faff);
+    moonLight.position.set(-14, 24, 8);
+    moonLight.intensity = 2.4;
+    if (worldParticles?.material) worldParticles.material.color.setHex(0x8edfd5);
+  }
+
+  // Theme spawn gate archways so Beach uses weathered timber + turquoise/coral glow instead of dark steel
+  for (const gate of spawnGates) {
+    if (gate.frameMaterial) {
+      gate.frameMaterial.color.setHex(isBeach ? (gate.index % 2 ? 0x6b4628 : 0x7c5332) : (gate.index % 2 ? 0x2d444c : 0x344d53));
+      gate.frameMaterial.roughness = isBeach ? .82 : .38;
+      gate.frameMaterial.metalness = isBeach ? .1 : .72;
+    }
+    const gColor = isBeach ? (gate.index % 2 ? 0xffa047 : 0x38e8d6) : (gate.index % 2 ? 0xff8b3d : 0x43f4d0);
+    if (gate.portalMaterial) gate.portalMaterial.color.setHex(gColor);
+    if (gate.padMaterial) gate.padMaterial.color.setHex(gColor);
+    if (gate.stripMaterial) gate.stripMaterial.color.setHex(gColor);
   }
 
   document.querySelectorAll("#solo-map-picker .map-chip").forEach((chip) => {
@@ -2423,18 +2930,19 @@ applyArenaMap("orbital");
 function buildSpawnGate(point,index){
   const [x,z]=point;const edgeZ=Math.abs(z)>20;
   const group=new THREE.Group();group.position.set(x,0,z);if(!edgeZ)group.rotation.y=Math.PI/2;scene.add(group);
-  const frameMaterial=material(index%2?0x2d444c:0x344d53,.38,.72);
+  const frameMaterial=new THREE.MeshStandardMaterial({color:index%2?0x2d444c:0x344d53,roughness:.38,metalness:.72});
   const gateColor=index%2?0xff8b3d:0x43f4d0;
+  const stripMaterial=new THREE.MeshBasicMaterial({color:gateColor});
   const portalMaterial=new THREE.MeshBasicMaterial({color:gateColor,transparent:true,opacity:.1,depthWrite:false,side:THREE.DoubleSide});
   for(const side of [-1,1]){
     const pillar=new THREE.Mesh(new RoundedBoxGeometry(.24,2.8,.42,2,.04),frameMaterial);pillar.position.set(side*1.15,1.4,0);group.add(pillar);
-    const strip=new THREE.Mesh(new THREE.BoxGeometry(.055,2.15,.035),new THREE.MeshBasicMaterial({color:gateColor}));strip.position.set(side*1.15,1.42,.24);group.add(strip);
+    const strip=new THREE.Mesh(new THREE.BoxGeometry(.055,2.15,.035),stripMaterial);strip.position.set(side*1.15,1.42,.24);group.add(strip);
   }
   const header=new THREE.Mesh(new RoundedBoxGeometry(2.55,.3,.5,2,.05),frameMaterial);header.position.set(0,2.72,0);group.add(header);
   const portal=new THREE.Mesh(new THREE.PlaneGeometry(1.95,2.25),portalMaterial);portal.position.set(0,1.25,.04);group.add(portal);
   const padMaterial=new THREE.MeshBasicMaterial({color:gateColor,transparent:true,opacity:.48});
   const pad=new THREE.Mesh(new THREE.RingGeometry(.7,1.08,24),padMaterial);pad.rotation.x=-Math.PI/2;pad.position.set(0,.035,edgeZ?(z>0?-.9:.9):(x>0?-.9:.9));group.add(pad);
-  spawnGates.push({group,portal,pad,portalMaterial,padMaterial,flash:0,index});
+  spawnGates.push({group,portal,pad,frameMaterial,stripMaterial,portalMaterial,padMaterial,flash:0,index});
 }
 spawnPoints.forEach(buildSpawnGate);
 
@@ -2448,15 +2956,14 @@ function updateSpawnGates(delta,elapsed){
   }
 }
 
-// Distant skyline silhouettes. Presets can hide a stable percentage of these
-// cosmetic meshes without changing any collision or playable area.
+// Distant skyline silhouettes (Orbital Station only so skyscrapers never float in the Beach ocean!).
 const skylineDecorations=[];
 for (let i = 0; i < 18; i += 1) {
   const angle = (i / 32) * Math.PI * 2;
   const radius = 37 + Math.random() * 10;
   const height = 4 + Math.random() * 14;
   skylineDecorations.push(addBox(Math.cos(angle) * radius, height / 2 - .5, Math.sin(angle) * radius,
-    2 + Math.random() * 5, height, 2 + Math.random() * 5, 0x0d181e, false));
+    2 + Math.random() * 5, height, 2 + Math.random() * 5, 0x0d181e, false, orbitalEnvGroup, orbitalObstacles));
 }
 
 // Star-like dust particles.
@@ -9801,8 +10308,24 @@ function animate() {
     }
     for (let i = 0; i < beachFireEmbers.length; i += 1) {
       const f = beachFireEmbers[i];
-      f.mesh.scale.y = .85 + Math.sin(elapsed * 11) * .22;
-      f.mat.opacity = .78 + Math.sin(elapsed * 14) * .16;
+      f.mesh.scale.y = .85 + Math.sin(elapsed * 11 + i * 1.7) * .22;
+      f.mat.opacity = .78 + Math.sin(elapsed * 14 + i) * .16;
+    }
+    for (let i = 0; i < beachEmberSparks.length; i += 1) {
+      const sp = beachEmberSparks[i];
+      const cyc = (elapsed * .55 + sp.phase) % 1;
+      sp.mesh.position.set(Math.sin(elapsed * 3.2 + sp.phase) * .24, .35 + cyc * 1.65, Math.cos(elapsed * 2.7 + sp.phase) * .24);
+      sp.mat.opacity = Math.sin(cyc * Math.PI) * .9;
+      sp.mesh.scale.setScalar(1 - cyc * .65);
+    }
+    for (let i = 0; i < beachBoats.length; i += 1) {
+      const b = beachBoats[i];
+      b.group.position.y = b.baseY + Math.sin(elapsed * 1.2 + b.phase) * .14;
+      b.group.rotation.z = Math.sin(elapsed * .95 + b.phase) * .065;
+      b.group.rotation.x = Math.cos(elapsed * .8 + b.phase) * .04;
+    }
+    if (beachLighthouseBeacon) {
+      beachLighthouseBeacon.rotation.y += delta * .85;
     }
   }
   }
