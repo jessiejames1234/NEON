@@ -15,10 +15,113 @@ const SHARED_ENEMY_GEOS=new Set([
   unitTorusGeometry,unitCapsuleGeometry,unitDiamondGeometry,
 ]);
 
+export function registerSharedEnemyGeometry(geo){
+  if(!geo)return geo;
+  geo.userData=geo.userData||{};
+  geo.userData.sharedEnemyGeo=true;
+  SHARED_ENEMY_GEOS.add(geo);
+  return geo;
+}
+
 let modelAnisotropy=1;
 const armorTextures=new Map();
 const segmentDirection=new THREE.Vector3(),segmentMidpoint=new THREE.Vector3(),segmentUp=new THREE.Vector3(0,1,0);
+const _ikDiff=new THREE.Vector3(),_ikDir=new THREE.Vector3(),_ikHint=new THREE.Vector3(),_ikPole=new THREE.Vector3();
+const _boneRight=new THREE.Vector3(),_boneFwd=new THREE.Vector3(),_boneMat=new THREE.Matrix4();
+const _armTargetLocal=new THREE.Vector3(),_armShoulderPos=new THREE.Vector3(),_armDir=new THREE.Vector3(),_armPole=new THREE.Vector3();
+const _armElbowPos=new THREE.Vector3(),_armBendDir=new THREE.Vector3(),_armUpperDir=new THREE.Vector3(),_armForeDir=new THREE.Vector3();
+const _armAxisX=new THREE.Vector3(),_armAxisY=new THREE.Vector3(),_armAxisZ=new THREE.Vector3(),_armMat=new THREE.Matrix4();
+const _armUpperQ=new THREE.Quaternion(),_armInvUpperQ=new THREE.Quaternion(),_armForeQ=new THREE.Quaternion();
+const _armWorldPt=new THREE.Vector3(),_armUpperInvMat=new THREE.Matrix4(),_armDefaultPole=new THREE.Vector3(.54,.10,-.14),_armWorldUp=new THREE.Vector3(0,1,0);
 export const crawlerAnimatedHip=new THREE.Vector3(),crawlerAnimatedKnee=new THREE.Vector3(),crawlerAnimatedAnkle=new THREE.Vector3();
+
+// Zero-GC 2-bone analytical Left-Arm IK (+Z-facing humanoid holding a rifle foregrip cleanly!)
+export function solveHumanoidLeftArmIK(rootGroup,upperTorsoRig,shoulder,elbow,upperLen,foreLen,foregripAnchor,poleLocal=_armDefaultPole){
+  if(!upperTorsoRig||!shoulder||!elbow||!foregripAnchor)return;
+  if(rootGroup)rootGroup.updateMatrixWorld(true);
+  else upperTorsoRig.updateMatrixWorld(true);
+  foregripAnchor.getWorldPosition(_armWorldPt);
+  _armUpperInvMat.copy(upperTorsoRig.matrixWorld).invert();
+  _armTargetLocal.copy(_armWorldPt).applyMatrix4(_armUpperInvMat);
+
+  _armShoulderPos.copy(shoulder.position);
+  _armDir.subVectors(_armTargetLocal,_armShoulderPos);
+  const maxReach=(upperLen+foreLen)*.985;
+  const minReach=Math.abs(upperLen-foreLen)+.04;
+  const rawDist=_armDir.length();
+  if(rawDist<1e-5)return;
+  const dist=THREE.MathUtils.clamp(rawDist,minReach,maxReach);
+  _armDir.multiplyScalar(1/rawDist);
+
+  const cosAngle=THREE.MathUtils.clamp((upperLen*upperLen+dist*dist-foreLen*foreLen)/(2*upperLen*dist),-1,1);
+  const sinAngle=Math.sqrt(Math.max(0,1-cosAngle*cosAngle));
+
+  _armPole.subVectors(poleLocal,_armShoulderPos);
+  _armBendDir.copy(_armPole).addScaledVector(_armDir,-_armPole.dot(_armDir));
+  if(_armBendDir.lengthSq()<1e-5)_armBendDir.set(.6,-.5,-.5);
+  _armBendDir.normalize();
+
+  _armElbowPos.copy(_armShoulderPos).addScaledVector(_armDir,upperLen*cosAngle).addScaledVector(_armBendDir,upperLen*sinAngle);
+
+  _armUpperDir.subVectors(_armElbowPos,_armShoulderPos).normalize();
+  _armAxisY.copy(_armUpperDir).negate();
+  _armAxisZ.copy(_armBendDir).negate();
+  _armAxisX.crossVectors(_armAxisY,_armAxisZ);
+  if(_armAxisX.lengthSq()<1e-5)_armAxisX.set(1,0,0);
+  else _armAxisX.normalize();
+  _armAxisZ.crossVectors(_armAxisX,_armAxisY).normalize();
+  _armMat.makeBasis(_armAxisX,_armAxisY,_armAxisZ);
+  _armUpperQ.setFromRotationMatrix(_armMat);
+  shoulder.quaternion.copy(_armUpperQ);
+
+  _armForeDir.subVectors(_armTargetLocal,_armElbowPos).normalize();
+  _armAxisY.copy(_armForeDir).negate();
+  _armAxisZ.copy(_armBendDir).negate();
+  _armAxisX.crossVectors(_armAxisY,_armAxisZ);
+  if(_armAxisX.lengthSq()<1e-5)_armAxisX.copy(_armWorldUp);
+  else _armAxisX.normalize();
+  _armAxisZ.crossVectors(_armAxisX,_armAxisY).normalize();
+  _armMat.makeBasis(_armAxisX,_armAxisY,_armAxisZ);
+  _armForeQ.setFromRotationMatrix(_armMat);
+
+  _armInvUpperQ.copy(_armUpperQ).invert();
+  elbow.quaternion.copy(_armInvUpperQ).multiply(_armForeQ);
+}
+
+export function solveTwoBoneLegIK(hip,ankle,side,len1,len2,outKnee,outPole=null,archUp=1,archOut=.38){
+  _ikDiff.subVectors(ankle,hip);
+  const rawDist=_ikDiff.length();
+  const maxReach=Math.max(.08,len1+len2-.006);
+  const minReach=Math.max(.06,Math.abs(len1-len2)+.012);
+  const dist=THREE.MathUtils.clamp(rawDist,minReach,maxReach);
+  if(rawDist>1e-5)_ikDir.copy(_ikDiff).multiplyScalar(1/rawDist);
+  else _ikDir.set(side,0,0);
+  _ikHint.set(side*archOut,archUp,0).normalize();
+  const proj=_ikHint.dot(_ikDir);
+  _ikPole.copy(_ikHint).addScaledVector(_ikDir,-proj);
+  if(_ikPole.lengthSq()<1e-5)_ikPole.set(0,1,0);
+  else _ikPole.normalize();
+  const along=(len1*len1-len2*len2+dist*dist)/(2*dist);
+  const perp=Math.sqrt(Math.max(0,len1*len1-along*along));
+  outKnee.copy(hip).addScaledVector(_ikDir,along).addScaledVector(_ikPole,perp);
+  if(outPole)outPole.copy(_ikPole);
+  return outKnee;
+}
+
+export function orientLegSegment(mesh,start,end,poleDir,fixedLength=null){
+  segmentDirection.subVectors(end,start);
+  const rawLen=Math.max(.001,segmentDirection.length());
+  segmentDirection.multiplyScalar(1/rawLen);
+  mesh.position.copy(start);
+  mesh.scale.set(1,fixedLength!=null?fixedLength:rawLen,1);
+  // Build twist-free basis: +Y = bone axis (start->end), +Z = outward armor face toward knee pole.
+  _boneRight.crossVectors(segmentDirection,poleDir);
+  if(_boneRight.lengthSq()<1e-6)_boneRight.set(1,0,0);
+  else _boneRight.normalize();
+  _boneFwd.crossVectors(_boneRight,segmentDirection).normalize();
+  _boneMat.makeBasis(_boneRight,segmentDirection,_boneFwd);
+  mesh.quaternion.setFromRotationMatrix(_boneMat);
+}
 
 export function setEnemyModelAnisotropy(value){
   modelAnisotropy=Math.max(1,Number(value)||1);
@@ -167,11 +270,11 @@ export function finishModel(ctx){
   const body=ctx.parts.body||ctx.group,head=ctx.parts.head||body;
   if(ctx.definition.id===1){
     // The crawler's front anchors follow its articulated head rig; the rear
-    // anchors follow the collapsing chassis during stunned/death poses.
-    addRepairAnchor(head,[-.16,.01,.18],"repair-head-left");
-    addRepairAnchor(head,[.16,.01,.18],"repair-head-right");
-    addRepairAnchor(body,[-.12,.12,0],"repair-core-left");
-    addRepairAnchor(body,[.12,-.12,0],"repair-core-right");
+    // anchors follow the unified chassis rig during stunned/death poses.
+    addRepairAnchor(head,[-.16,.02,.18],"repair-head-left");
+    addRepairAnchor(head,[.16,.02,.18],"repair-head-right");
+    addRepairAnchor(body,[-.24,.22,-.12],"repair-core-left");
+    addRepairAnchor(body,[.24,.22,-.12],"repair-core-right");
   }else{
     // Normalized local positions inherit every model-specific scale, rotation,
     // flying offset and stunned transform from their actual body parts.

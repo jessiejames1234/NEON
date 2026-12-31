@@ -1335,3 +1335,18 @@ body:not(.play-mode) .squad-panel { display:none !important; }
 .match-points-row span { color: #679094; font-size: 10px; }
 .match-points-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .match-points-row b { color: #ffd76a; font: 900 12px monospace; }
+
+.lobby-join-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.lobby-join-row input { height: 38px; padding: 0 12px; border: 1px solid rgba(67, 244, 208, .3); background: #05111a; color: #eef8f7; font: 800 12px monospace; letter-spacing: .12em; text-transform: uppercase; outline: 0; }
+.lobby-join-row input:focus { border-color: var(--cyan); }
+.lobby-join-btn { width: auto; min-height: 38px; padding: 0 16px; border: 1px solid rgba(67, 244, 208, .58); color: #041418; background: #43f4d0; font: 800 10px Inter, sans-serif; letter-spacing: .12em; clip-path: none; }
+.lobby-join-btn:hover { transform: none; background: #74ffe4; }
+.lobby-join-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.coop-deploy-overlay { background: rgba(3, 10, 16, .48); backdrop-filter: blur(3px); cursor: pointer; z-index: 65; }
+.coop-deploy-panel { width: min(420px, calc(100vw - 32px)); text-align: center; display: grid; gap: 12px; border-color: rgba(67, 244, 208, .55); }
+.coop-deploy-panel h2 { margin: 0; font-size: clamp(28px, 5vw, 40px); line-height: .95; }
+.coop-deploy-panel h2 span { color: var(--cyan); }
+.coop-deploy-copy { margin: 0; color: #a7cdd0; font: 600 12px Inter, sans-serif; }
+.coop-deploy-btn { min-height: 46px; border: 1px solid rgba(105, 232, 141, .7); color: #05170b; background: #69e88d; font: 900 12px Inter, sans-serif; letter-spacing: .14em; }
+.coop-deploy-btn:hover { background: #8bffad; }

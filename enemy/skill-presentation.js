@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import {alignCrawlerSegment} from "./model-utils.js";
+import {alignCrawlerSegment,solveHumanoidLeftArmIK,solveTwoBoneLegIK,orientLegSegment} from "./model-utils.js";
 
-const digHip=new THREE.Vector3(),digKnee=new THREE.Vector3(),digAnkle=new THREE.Vector3();
+const digHip=new THREE.Vector3(),digKnee=new THREE.Vector3(),digAnkle=new THREE.Vector3(),digPole=new THREE.Vector3();
 let enemySkillEffectQuality=1;
 export function setEnemySkillEffectQuality(value){enemySkillEffectQuality=THREE.MathUtils.clamp(Number(value)||0,.1,1);}
 
@@ -50,6 +50,8 @@ export function getScrapBurrowPhase(time){
 export function applyScrapDigPose(actor,progress,emerging=false){
   const p=THREE.MathUtils.clamp(progress,0,1);
   actor.parts.crawlerSmoke.forEach((part)=>{part.visible=false;});actor.parts.crawlerSparks.forEach((part)=>{part.visible=false;});actor.parts.crawlerEyes.forEach((part)=>{part.visible=true;});
+  const rig=actor.parts.scrapCrawler;
+  const chassisRig=rig?.chassisRig||actor.parts.body;
   const enterCharge=THREE.MathUtils.smootherstep(p,0,.16),enterTip=THREE.MathUtils.smootherstep(p,.14,.43),enterDive=THREE.MathUtils.smootherstep(p,.36,.94);
   const emergeBreak=THREE.MathUtils.smootherstep(p,.1,.46),emergeLift=THREE.MathUtils.smootherstep(p,.24,.82),emergeSettle=THREE.MathUtils.smootherstep(p,.76,1);
   const depth=emerging?1-emergeLift:enterDive;
@@ -59,50 +61,123 @@ export function applyScrapDigPose(actor,progress,emerging=false){
     ?1-THREE.MathUtils.smootherstep(p,.54,.86)
     :enterCharge*(1-THREE.MathUtils.smootherstep(p,.9,1));
   const drillCycle=Math.sin(p*Math.PI*24),chassisShake=drillCycle*drillEnvelope;
-  const enterPitch=enterTip*.82-THREE.MathUtils.smootherstep(p,.82,1)*.17;
-  const emergePitch=THREE.MathUtils.lerp(-.72,-.16,emergeBreak)+emergeSettle*.16;
+  const enterPitch=enterTip*.84-THREE.MathUtils.smootherstep(p,.82,1)*.17;
+  const emergePitch=THREE.MathUtils.lerp(-.74,-.16,emergeBreak)+emergeSettle*.16;
   const pitch=emerging?emergePitch:enterPitch;
   const recoveryBounce=emerging?Math.sin(emergeSettle*Math.PI*2)*(1-emergeSettle)*.065:0;
   actor.group.position.y=-depth*.78-brace+recoveryBounce;
   actor.group.rotation.x=pitch;
-  actor.group.rotation.z=chassisShake*.034;
+  actor.group.rotation.z=chassisShake*.036;
+
+  // 1) Move unified chassis rig first (head, carapace plates, turbine & exhaust follow as ONE body!)
+  if(chassisRig){
+    chassisRig.position.copy(chassisRig.userData.basePosition);
+    chassisRig.rotation.copy(chassisRig.userData.baseRotation);
+    chassisRig.position.y-=fold*.055+Math.abs(chassisShake)*.012;
+    chassisRig.position.z+=fold*.05;
+    chassisRig.rotation.x+=emerging?-(1-emergeBreak)*.12:fold*.16;
+    chassisRig.updateMatrix();
+  }
+  if(actor.parts.head){
+    actor.parts.head.position.copy(actor.parts.head.userData.basePosition);
+    actor.parts.head.rotation.copy(actor.parts.head.userData.baseRotation);
+    if(emerging){
+      const headBreak=1-emergeBreak;
+      actor.parts.head.position.y+=headBreak*.06;
+      actor.parts.head.position.z+=headBreak*.08;
+      actor.parts.head.rotation.x-=headBreak*.22;
+    }else{
+      actor.parts.head.position.y-=fold*.04;
+      actor.parts.head.position.z+=fold*.06;
+      actor.parts.head.rotation.x+=fold*.24;
+    }
+    actor.parts.head.rotation.z+=chassisShake*.05;
+  }
+
+  // Twin mandibles converge inward into a high-torque dual-auger boring cone!
+  if(rig?.mandibles){
+    rig.mandibles.forEach((mandible,index)=>{
+      const side=mandible.userData.crawlerSide||1;
+      mandible.position.copy(mandible.userData.basePosition);
+      mandible.rotation.copy(mandible.userData.baseRotation);
+      mandible.rotation.y+=side*(-fold*.16+drillCycle*drillEnvelope*.05);
+      mandible.position.z+=fold*.065+Math.abs(drillCycle)*drillEnvelope*.018;
+    });
+  }
+  if(rig?.augers){
+    rig.augers.forEach((auger)=>{
+      const side=auger.userData.crawlerSide||1;
+      auger.rotation.z=side*p*Math.PI*28;
+    });
+  }
+  if(rig?.turbineFan){
+    rig.turbineFan.rotation.z=p*Math.PI*22;
+  }
+  if(rig?.exhaustFlaps){
+    rig.exhaustFlaps.forEach((flap)=>{flap.rotation.x=-.18-drillEnvelope*.58;});
+  }
+
+  actor.parts.crawlerFeelers.forEach((feeler,index)=>{
+    feeler.position.copy(feeler.userData.basePosition);
+    feeler.rotation.copy(feeler.userData.baseRotation);
+    feeler.rotation.z+=(feeler.userData.crawlerSide||1)*(fold*.32+chassisShake*.08);
+    feeler.rotation.x-=fold*.24+Math.sin(p*Math.PI*12+index)*drillEnvelope*.035;
+  });
+  actor.parts.crawlerPistons.forEach((piston,index)=>{
+    piston.position.copy(piston.userData.basePosition);
+    piston.rotation.copy(piston.userData.baseRotation);
+    piston.scale.copy(piston.userData.baseScale);
+    piston.scale.y*=1-fold*.22+chassisShake*(index?-.025:.025);
+  });
+  actor.parts.crawlerArmor.forEach((plate,index)=>{
+    plate.position.copy(plate.userData.basePosition);
+    plate.rotation.copy(plate.userData.baseRotation);
+    plate.position.y+=Math.abs(chassisShake)*.008+drillEnvelope*.008;
+  });
+  actor.parts.glows.forEach((light,index)=>{
+    light.scale.copy(light.userData.baseScale).multiplyScalar(1+drillEnvelope*(.18+Math.abs(drillCycle)*.2)+Math.sin(p*Math.PI*8+index)*.03);
+  });
+
+  // 2) Live 2-bone IK folding legs sleekly flush against hull flanks during burrow & snapping out on emerge!
   actor.parts.crawlerLegSets.forEach((leg)=>{
     const {side,rowIndex,upper,joint,lower,foot}=leg;
-    const retractStart=emerging?[.5,.61,.72][rowIndex]:[.5,.38,.26][rowIndex];
-    const retractDuration=emerging?.22:.32;
+    const retractStart=emerging?[.48,.58,.68][rowIndex]:[.48,.36,.24][rowIndex];
+    const retractDuration=emerging?.24:.32;
     const retract=emerging?1-THREE.MathUtils.smootherstep(p,retractStart,retractStart+retractDuration):THREE.MathUtils.smootherstep(p,retractStart,retractStart+retractDuration);
     const anchorPulse=emerging?0:Math.sin(THREE.MathUtils.clamp(p/.46,0,1)*Math.PI)*(1-retract);
     const rolePush=rowIndex===0?.12:rowIndex===2?-.11:0;
-    const frontBias=(1-rowIndex)*.03;
-    digHip.copy(leg.hip);digKnee.copy(leg.knee);digAnkle.copy(leg.ankle);
-    digKnee.x=THREE.MathUtils.lerp(leg.knee.x+side*anchorPulse*.035,side*.47,retract);digKnee.y=THREE.MathUtils.lerp(leg.knee.y-anchorPulse*.025,.155,retract);digKnee.z=THREE.MathUtils.lerp(leg.knee.z+rolePush*anchorPulse*.45,leg.hip.z+frontBias,retract);
-    digAnkle.x=THREE.MathUtils.lerp(leg.ankle.x+side*anchorPulse*.055,side*.535,retract);digAnkle.y=THREE.MathUtils.lerp(leg.ankle.y-anchorPulse*.018,.095,retract);digAnkle.z=THREE.MathUtils.lerp(leg.ankle.z+rolePush*anchorPulse,leg.hip.z+frontBias*.45,retract);
-    alignCrawlerSegment(upper,digHip,digKnee,.055);alignCrawlerSegment(lower,digKnee,digAnkle,.048);joint.position.copy(digKnee);joint.rotation.copy(joint.userData.baseRotation);
-    foot.position.set(digAnkle.x+side*.045,digAnkle.y-.012,digAnkle.z+.025);foot.rotation.copy(foot.userData.baseRotation);foot.rotation.z+=side*retract*.38;foot.rotation.x-=retract*.18;
-  });
-  actor.parts.jaws.forEach((jaw,index)=>{jaw.position.copy(jaw.userData.basePosition);jaw.rotation.copy(jaw.userData.baseRotation);const side=jaw.userData.crawlerSide||1,toolPhase=drillCycle+(index%3-1)*.18;jaw.rotation.y+=side*(fold*.18+toolPhase*drillEnvelope*.105);jaw.rotation.z+=toolPhase*drillEnvelope*.035;jaw.position.z+=fold*.105+Math.abs(toolPhase)*drillEnvelope*.028;jaw.position.y-=fold*.025;});
-  actor.parts.crawlerDrills.forEach((tooth)=>{const side=tooth.userData.crawlerSide||1,angle=tooth.userData.drillPhase+p*Math.PI*18,radius=(tooth.userData.drillRadius||.072)+drillEnvelope*.006;tooth.position.set(tooth.userData.drillCenterX+side*fold*.025+Math.cos(angle)*radius,tooth.userData.drillCenterY+Math.sin(angle)*radius,tooth.userData.basePosition.z+fold*.105+Math.abs(drillCycle)*drillEnvelope*.018);tooth.rotation.copy(tooth.userData.baseRotation);tooth.rotation.z=angle;tooth.scale.copy(tooth.userData.baseScale);tooth.scale.y*=1+drillEnvelope*.1;});
-  actor.parts.crawlerFeelers.forEach((feeler,index)=>{feeler.position.copy(feeler.userData.basePosition);feeler.rotation.copy(feeler.userData.baseRotation);feeler.rotation.z+=(feeler.userData.crawlerSide||1)*(fold*.28+chassisShake*.08);feeler.rotation.x-=fold*.16+Math.sin(p*Math.PI*12+index)*drillEnvelope*.035;});
-  actor.parts.crawlerPistons.forEach((piston,index)=>{piston.position.copy(piston.userData.basePosition);piston.rotation.copy(piston.userData.baseRotation);piston.scale.copy(piston.userData.baseScale);piston.scale.y*=1-fold*.24+chassisShake*(index?-.025:.025);piston.position.y-=fold*.025;});
-  actor.parts.crawlerArmor.forEach((plate,index)=>{plate.position.copy(plate.userData.basePosition);plate.rotation.copy(plate.userData.baseRotation);plate.position.y+=Math.abs(chassisShake)*(.009+index*.001)+drillEnvelope*(index<3?.014:.006);plate.rotation.z+=chassisShake*(.009+index*.0006);plate.rotation.x+=(index<3?(index-1)*drillEnvelope*.018:0);plate.position.z+=fold*(index<3?.025:.012);});
-  actor.parts.glows.forEach((light,index)=>{light.scale.copy(light.userData.baseScale).multiplyScalar(1+drillEnvelope*(.12+Math.abs(drillCycle)*.16)+Math.sin(p*Math.PI*8+index)*.025);});
-  if(actor.parts.body){actor.parts.body.position.copy(actor.parts.body.userData.basePosition);actor.parts.body.rotation.copy(actor.parts.body.userData.baseRotation);actor.parts.body.position.y-=fold*.065+Math.abs(chassisShake)*.014;actor.parts.body.position.z+=fold*.055;actor.parts.body.rotation.x+=fold*.2;}
-  if(actor.parts.head){
-    actor.parts.head.position.copy(actor.parts.head.userData.basePosition);actor.parts.head.rotation.copy(actor.parts.head.userData.baseRotation);
-    if(emerging){
-      // Lift and tip the drill rig through the opening before the chassis rises.
-      // Do not reuse the downward digging fold during emergence.
-      const headBreak=1-emergeBreak;
-      actor.parts.head.position.y+=headBreak*.15-Math.abs(chassisShake)*.012;
-      actor.parts.head.position.z+=headBreak*.16;
-      actor.parts.head.rotation.x-=headBreak*.24;
+
+    if(leg.hipLocal&&chassisRig){
+      digHip.copy(leg.hipLocal).applyQuaternion(chassisRig.quaternion).add(chassisRig.position);
     }else{
-      actor.parts.head.position.y-=fold*.13+Math.abs(chassisShake)*.022;
-      actor.parts.head.position.z+=fold*.15;
-      actor.parts.head.rotation.x+=fold*.34;
+      digHip.copy(leg.hip);
     }
-    actor.parts.head.rotation.z+=chassisShake*.055;
-  }
+    const tuckX=side*.50;
+    const tuckY=.16;
+    const tuckZ=digHip.z-.22;
+    digAnkle.set(
+      THREE.MathUtils.lerp(leg.ankle.x+side*anchorPulse*.06,tuckX,retract),
+      THREE.MathUtils.lerp(leg.ankle.y-anchorPulse*.012,tuckY,retract),
+      THREE.MathUtils.lerp(leg.ankle.z+rolePush*anchorPulse,tuckZ,retract),
+    );
+    if(leg.len1&&leg.len2){
+      solveTwoBoneLegIK(digHip,digAnkle,side,leg.len1,leg.len2,digKnee,digPole,THREE.MathUtils.lerp(1.0,.65,retract),THREE.MathUtils.lerp(.42,.75,retract));
+      if(leg.hipBall)leg.hipBall.position.copy(digHip);
+      orientLegSegment(upper,digHip,digKnee,digPole,leg.len1);
+      orientLegSegment(lower,digKnee,digAnkle,digPole,leg.len2);
+      joint.position.copy(digKnee);
+      joint.quaternion.copy(upper.quaternion);
+      foot.position.copy(digAnkle);
+      foot.rotation.copy(foot.userData.baseRotation);
+      foot.rotation.z+=side*retract*.45;
+      foot.rotation.x-=retract*.25;
+    }else{
+      alignCrawlerSegment(upper,digHip,digKnee,.055);
+      alignCrawlerSegment(lower,digKnee,digAnkle,.048);
+      joint.position.copy(digKnee);
+      foot.position.copy(digAnkle);
+    }
+  });
 }
 
 function applyGlowRatRushPose(actor,time,duration,previewMotion){
@@ -125,52 +200,54 @@ function applyGlowRatRushPose(actor,time,duration,previewMotion){
     actor.group.position.z+=travel*8.55;
   }
   if(parts.body){
-    parts.body.position.y-=coil*.11-rush*Math.abs(stride)*.025;
-    parts.body.position.z+=launch*.18-recovery*.18;
-    parts.body.rotation.x-=coil*.16+rush*.08;
-    parts.body.scale.x*=1+coil*.08-rush*.08;
-    parts.body.scale.y*=1-coil*.2+rush*.05;
-    parts.body.scale.z*=1+launch*.24-recovery*.24;
+    parts.body.position.y-=coil*.08-rush*Math.abs(stride)*.024;
+    parts.body.position.z+=launch*.16-recovery*.16;
+    parts.body.rotation.x-=coil*.12-rush*.06;
+    parts.body.scale.y*=1-coil*.15+rush*.04;
+    parts.body.scale.z*=1+launch*.16-recovery*.16;
   }
   if(parts.head){
-    parts.head.position.y-=coil*.16+rush*(.035+Math.abs(stride)*.015);
-    parts.head.position.z+=launch*.3-recovery*.3;
-    parts.head.rotation.x+=coil*.28-rush*.16+stride*rush*.018;
-    parts.head.scale.z*=1+kick*.12;
+    parts.head.position.z+=launch*.06-recovery*.06;
+    parts.head.rotation.x+=coil*.18-rush*.12+stride*rush*.02;
+  }
+  if(rig.lowerJaw){
+    rig.lowerJaw.rotation.x+=coil*.15+rush*.48;
   }
   parts.legs.forEach((leg,index)=>{
     const side=index%2===0?-1:1,front=index>=2,phase=stride*(index===0||index===3?1:-1);
-    leg.position.x+=side*coil*.055;
-    leg.position.y-=coil*.055-Math.max(0,phase)*rush*.07;
-    leg.position.z+=coil*(front?.07:-.045)+phase*rush*(front?.14:.11);
-    leg.rotation.x+=coil*(front?-.4:.32)+phase*rush*(front?.72:.58);
-    leg.rotation.z+=side*(coil*.3+Math.max(0,phase)*rush*.12);
+    leg.position.x+=side*coil*.04;
+    leg.position.y-=coil*.04-Math.max(0,phase)*rush*.065;
+    leg.position.z+=coil*(front?.06:-.04)+phase*rush*(front?.13:.11);
+    leg.rotation.x+=coil*(front?-.35:.28)+phase*rush*(front?.65:.54);
+    leg.rotation.z+=side*(coil*.22+Math.max(0,phase)*rush*.1);
   });
   rig.ears.forEach((ear,index)=>{
     const side=ear.userData.glowRatSide||1;
-    ear.position.y-=charge*.045;ear.position.z-=launch*.045;
-    ear.rotation.z-=side*(coil*.42+rush*.62)+Math.sin(time*18+index)*rush*.025;
-    ear.scale.y*=1-charge*.16;
+    ear.rotation.x-=coil*.35+rush*.52;
+    ear.rotation.z-=side*(coil*.25+rush*.42)+Math.sin(time*18+index)*rush*.025;
   });
-  rig.whiskers.forEach((whisker,index)=>{
-    const side=whisker.userData.glowRatSide||1,row=whisker.userData.glowRatRow??1;
-    whisker.rotation.z+=side*((row-1)*rush*.075+stride*rush*.018);
-    whisker.rotation.x-=launch*.1+Math.sin(time*22+index)*rush*.012;
-    whisker.scale.y*=1+rush*.18;
+  rig.whiskers.forEach((whisker)=>{
+    const side=whisker.userData.glowRatSide||1;
+    whisker.rotation.y+=side*(rush*.22);
   });
   rig.tailSegments.forEach((segment,index)=>{
-    const tailWave=Math.sin(time*(8+launch*8)-index*.66);
-    segment.rotation.y+=coil*Math.sin(index*.72)*(.025+index*.02)+rush*tailWave*(.025+index*.018);
-    segment.rotation.z+=coil*(.018+index*.012)-rush*Math.cos(time*15-index*.55)*(.012+index*.009);
+    const tailWave=Math.sin(time*(9+launch*9)-index*.62);
+    segment.rotation.y+=coil*Math.sin(index*.7)*(.04+index*.018)+rush*tailWave*(.05+index*.02);
+    segment.rotation.x-=rush*(.04+index*.01);
   });
+  if(actor.bodyMaterial){
+    actor.bodyMaterial.emissiveIntensity=.75+charge*.55+rush*(.85+radiationBeat*.4);
+  }
   parts.glows.forEach((glow,index)=>{
-    const surge=charge*(.18+index%4*.025)+rush*(.32+radiationBeat*.34);
+    const surge=charge*(.12+index%4*.018)+rush*(.18+radiationBeat*.15);
     glow.scale.multiplyScalar(1+surge);
     glow.visible=true;
   });
-  rig.dorsalCore.rotation.y+=time*(5+charge*8+rush*18);
-  rig.dorsalCore.scale.multiplyScalar(1+charge*.32+rush*(.45+radiationBeat*.25));
-  rig.dorsalHalo.scale.multiplyScalar(1+charge*.45+rush*.8);
+  if(rig.dorsalCore)rig.dorsalCore.scale.multiplyScalar(1+charge*.18+rush*(.24+radiationBeat*.14));
+  if(rig.dorsalHalo){
+    rig.dorsalHalo.visible=(charge+rush)>.08;
+    rig.dorsalHalo.scale.copy(rig.dorsalHalo.userData.baseScale).multiplyScalar(1+charge*.22+rush*.38);
+  }
 
   const moteLimit=Math.max(3,Math.ceil((rig.rushMotes?.length||0)*enemySkillEffectQuality));
   rig.rushMotes?.forEach((mote,index)=>{
@@ -260,31 +337,58 @@ export function applyEnemySkillPose(actor,definition,time,duration,{previewMotio
     }
   }else if(motion==="dash"&&definition.id===5){
     const rig=parts.rustGuard;
-    const brace=THREE.MathUtils.smootherstep(p,0,.2);
-    const launch=THREE.MathUtils.smootherstep(p,.17,.38);
+    const brace=THREE.MathUtils.smootherstep(p,0,.22);
+    const launch=THREE.MathUtils.smootherstep(p,.18,.38);
     const recovery=THREE.MathUtils.smootherstep(p,.78,1);
-    const rush=launch*(1-recovery),coil=brace*(1-launch);
-    const footCycle=Math.sin(time*22)*rush,impactPulse=Math.max(0,Math.sin(time*18))*rush;
+    const rush=launch*(1-recovery),coil=brace*(1-launch),active=brace*(1-recovery);
+    const footCycle=Math.sin(time*20)*rush;
     if(previewMotion)actor.group.position.z+=THREE.MathUtils.smootherstep(p,.2,.82)*8.55;
-    actor.group.rotation.x-=coil*.13+rush*.2;
-    actor.group.rotation.z+=footCycle*.018;
-    if(parts.body){parts.body.position.y-=coil*.1-rush*Math.abs(footCycle)*.025;parts.body.position.z+=rush*.16;parts.body.rotation.x-=coil*.16+rush*.12;}
-    if(parts.head){parts.head.position.y-=coil*.055;parts.head.position.z+=rush*.13;parts.head.rotation.x-=rush*.18;}
+    // Heavy battering-ram forward lean!
+    actor.group.rotation.x+=coil*.08+rush*.16;
+    actor.group.rotation.z+=footCycle*.022;
+    if(parts.body){
+      parts.body.position.y-=coil*.11+rush*.06-Math.abs(footCycle)*.024;
+      parts.body.rotation.y+=footCycle*.08;
+    }
+    if(rig?.upperTorsoRig){
+      rig.upperTorsoRig.rotation.x=.14*active+rush*.12;
+      rig.upperTorsoRig.rotation.y=-.26*active; // turns left shield shoulder squarely forward into battering ram!
+    }
+    if(parts.head){
+      parts.head.rotation.y=.24*active;
+      parts.head.rotation.x=-.12*active; // tucks armored helmet low behind Tower Shield viewport!
+    }
     parts.legs.forEach((leg,index)=>{
-      const phase=footCycle*(index?1:-1),side=index?-1:1;
-      leg.rotation.x+=coil*.22+phase*.62;
-      leg.rotation.z+=side*(coil*.13+rush*.06);
-      leg.position.y-=coil*.045-Math.max(0,phase)*.065;
-      leg.position.z+=phase*.11;
+      const isRight=index===0;
+      const phase=time*20+(isRight?Math.PI:0);
+      const swing=Math.sin(phase)*rush;
+      const lift=Math.max(0,Math.cos(phase))*rush;
+      const hipPitch=(isRight?.22:-.32)*coil-swing*.62;
+      const kneeBend=.46*coil+(.24+lift*.78+Math.max(0,-swing)*.22)*rush;
+      leg.rotation.x=hipPitch;
+      leg.rotation.z=(isRight?-.08:.08)*active;
+      if(rig?.knees?.[index])rig.knees[index].rotation.x=kneeBend;
+      if(rig?.feet?.[index])rig.feet[index].rotation.x=-(hipPitch+kneeBend*.62);
     });
-    if(parts.arms[0]){parts.arms[0].rotation.x-=brace*.72;parts.arms[0].rotation.z-=brace*.24;parts.arms[0].position.z+=brace*.32;parts.arms[0].position.x-=brace*.06;}
-    if(parts.arms[1]){parts.arms[1].rotation.x+=coil*.42-rush*.18;parts.arms[1].rotation.z+=brace*.18;parts.arms[1].position.z-=coil*.08;}
+    // Left Shield Arm swings massive curved Tower Shield squarely ACROSS FRONT centerline as a battering ram!
+    if(rig?.shieldArm&&rig?.shieldElbow){
+      rig.shieldArm.rotation.set(-.54*active,-.38*active,.06*active,"YXZ");
+      rig.shieldElbow.rotation.set(-1.02*active,-.42*active,0,"YXZ");
+      if(rig.shield)rig.shield.rotation.set(Math.PI*.5,.76*active,0,"XYZ");
+    }
+    // Right Cleaver Arm pulls back & low at flank ready to cleave on impact!
+    if(rig?.cleaverArm&&rig?.cleaverElbow){
+      rig.cleaverArm.rotation.set(.34*active,-.26*active,-.28*active,"YXZ");
+      rig.cleaverElbow.rotation.set(-.86*active,0,0,"YXZ");
+    }
+    // Furnace revs hotter through iron grate & BOTH exhaust rain-flappers snap wide open!
     if(rig){
-      rig.furnace.rotation.z+=time*(5+rush*12);rig.furnaceRing.rotation.z-=time*(3+rush*7);
-      rig.furnace.scale.multiplyScalar(1+coil*.35+rush*(.32+impactPulse*.22));
-      rig.furnaceRing.scale.multiplyScalar(1+coil*.22+rush*.16);
-      rig.visor.scale.x*=1+brace*.2;rig.shieldCore.scale.multiplyScalar(1+brace*.28+impactPulse*.2);
-      rig.bladeEdge.scale.y*=1+coil*.12+rush*.2;
+      if(rig.furnace?.material?.emissiveIntensity!==undefined){
+        rig.furnace.material.emissiveIntensity=1.2+active*1.4+Math.max(0,Math.sin(time*22))*rush*.6;
+      }
+      rig.exhaustFlaps?.forEach((flap)=>{
+        flap.rotation.x=-.95*active-Math.abs(Math.sin(time*24))*rush*.25;
+      });
     }
   }else if(motion==="dash"&&previewMotion){const travel=THREE.MathUtils.smoothstep(Math.min(1,p/.68),0,1);actor.group.position.z+=travel*8.55;actor.group.rotation.x-=arc*.13;}
   else if(motion==="shadowDash"&&previewMotion){const travel=THREE.MathUtils.smoothstep(Math.min(1,p/.62),0,1);actor.group.position.z+=travel*8.55;actor.group.position.x+=Math.sin(p*Math.PI*2)*.7;actor.group.rotation.y+=Math.sin(p*Math.PI*2)*.45;}
@@ -333,29 +437,36 @@ export function applyEnemySkillPose(actor,definition,time,duration,{previewMotio
   else if(motion==="core"){parts.rings.forEach((part,index)=>{part.rotation.x+=time*(1+index);part.rotation.y+=time*(1.4+index);part.scale.multiplyScalar(1+arc*.18);});parts.glows.forEach((part)=>part.scale.multiplyScalar(1+arc*.25));}
   else if(motion==="rangedBurst"&&definition.id===2){
     const rig=parts.brokenDrone,spinUp=THREE.MathUtils.smootherstep(p,0,.2),recovery=THREE.MathUtils.smootherstep(p,.78,1),firing=spinUp*(1-recovery);
-    const volley=THREE.MathUtils.clamp((p-.18)/.58,0,.9999)*4,shotIndex=Math.floor(volley),shotProgress=volley-shotIndex;
+    const volley=THREE.MathUtils.clamp((p-.18)/.58,0,.9999)*6,shotIndex=Math.floor(volley),shotProgress=volley-shotIndex;
     const recoil=Math.sin(THREE.MathUtils.clamp(shotProgress/.72,0,1)*Math.PI)*firing;
-    actor.group.rotation.x-=spinUp*.09-recovery*.09;
-    actor.group.rotation.z+=Math.sin(time*21)*firing*.045+Math.sin(p*Math.PI)*.055;
-    if(parts.body){parts.body.position.z-=recoil*.055;parts.body.rotation.x-=recoil*.045;}
-    if(parts.head){parts.head.position.z-=recoil*.1;parts.head.rotation.x+=recoil*.08;}
+    // Left turbofan surges to level the listing fuselage into a locked barrage firing hover!
+    actor.group.rotation.x-=recoil*.045;
+    actor.group.rotation.z=THREE.MathUtils.lerp(actor.group.rotation.z,-.03,firing)+Math.sin(time*24)*firing*.03;
+    if(parts.body){parts.body.position.z-=recoil*.055;}
+    if(parts.head){parts.head.position.z-=recoil*.04;parts.head.rotation.x+=recoil*.04;}
     parts.weapons.forEach((barrel,index)=>{
-      const active=index===shotIndex%Math.max(1,parts.weapons.length)?1:.16;
+      const active=index===shotIndex%Math.max(1,parts.weapons.length)?1:.12;
       barrel.position.copy(barrel.userData.basePosition);barrel.rotation.copy(barrel.userData.baseRotation);
-      barrel.position.z-=recoil*(.2*active+.025);barrel.rotation.x+=(index-1)*recoil*.035;
+      barrel.position.z-=recoil*(.18*active+.02);
+      const flash=rig?.muzzleFlashes?.[index];
+      if(flash){
+        flash.visible=firing>.2&&active>.5&&shotProgress<.48;
+        if(flash.visible)flash.scale.copy(flash.userData.baseScale).multiplyScalar(1+recoil*.65);
+      }
     });
-    parts.glows.forEach((light,index)=>light.scale.multiplyScalar(1+firing*(.12+Math.max(0,Math.sin(time*18-index))*.18)));
+    parts.glows.forEach((light,index)=>light.scale.multiplyScalar(1+firing*(.14+Math.max(0,Math.sin(time*18-index))*.18)));
     if(rig){
-      rig.workingRotor.rotation.y+=time*(20+spinUp*22);
-      rig.intactWing.rotation.z-=spinUp*.045+recoil*.035;
-      rig.brokenHub.rotation.z+=Math.sin(time*27)*firing*.11;
-      rig.brokenBladeUpper.rotation.z+=Math.sin(time*31)*firing*.13;
-      rig.brokenBladeLower.rotation.x-=Math.sin(time*25)*firing*.1;
-      rig.hangingCable.rotation.z+=Math.sin(time*16)*firing*.14;
-      rig.loosePlate.rotation.x+=Math.sin(time*29)*firing*.1;
-      rig.workingThruster.scale.z*=1+spinUp*.38+recoil*.24;
-      rig.reactor.rotation.y+=time*(3+spinUp*8);rig.reactorRing.rotation.y+=time*(5+spinUp*12);
-      rig.eye.scale.multiplyScalar(1+spinUp*.22+recoil*.32);rig.faultLight.visible=Math.sin(time*28)>.05;
+      rig.workingRotor.rotation.y+=time*(22+spinUp*26);
+      if(rig.leftDownwash){rig.leftDownwash.visible=true;rig.leftDownwash.scale.y*=1+spinUp*.45+recoil*.2;}
+      rig.intactWing.rotation.z-=spinUp*.035+recoil*.025;
+      rig.brokenHub.rotation.z+=Math.sin(time*27)*firing*.12;
+      rig.brokenBladeUpper.rotation.z+=Math.sin(time*31)*firing*.14;
+      rig.brokenBladeLower.rotation.x-=Math.sin(time*25)*firing*.11;
+      rig.hangingCable.rotation.x+=recoil*.16;rig.hangingCable.rotation.z+=Math.sin(time*16)*firing*.14;
+      rig.loosePlate.rotation.z-=Math.abs(Math.sin(time*29))*firing*.14;
+      rig.workingThruster.scale.y*=1+spinUp*.48+recoil*.28;
+      rig.reactor.rotation.y+=time*(3+spinUp*9);rig.reactorRing.rotation.z+=time*(5+spinUp*14);
+      rig.eye.scale.copy(rig.eye.userData.baseScale).multiplyScalar(1+spinUp*.10+recoil*.12);rig.faultLight.visible=Math.sin(time*28)>.05;
     }
   }
   else if(["rangedBurst","sniper","barrage","bombardment"].includes(motion)){parts.weapons.forEach((part,index)=>{part.position.z-=Math.abs(Math.sin(time*(motion==="barrage"?16:7)+index))*.18;});parts.weaponRotors?.forEach((part,index)=>{part.rotation.y+=(index%2?-1:1)*time*24;});actor.group.rotation.z+=Math.sin(time*18)*arc*.025;}
@@ -408,27 +519,45 @@ export function applyEnemySkillPose(actor,definition,time,duration,{previewMotio
     const deploy=THREE.MathUtils.smootherstep(p,0,.18);
     const lock=THREE.MathUtils.smootherstep(p,.5,.78);
     const release=THREE.MathUtils.smootherstep(p,.84,1);
-    const active=deploy*(1-release),sweep=Math.sin(p*Math.PI*8)*(1-lock)*active;
+    const active=deploy*(1-release),sweep=Math.sin(p*Math.PI*6)*(1-lock)*active;
     const lockPulse=Math.max(0,Math.sin((p-.48)*Math.PI*12))*lock*(1-release);
-    actor.group.rotation.x-=active*.045;
-    if(parts.body){parts.body.rotation.y-=sweep*.045;parts.body.position.y-=active*.025;}
-    if(parts.head){parts.head.rotation.y+=sweep*.72;parts.head.rotation.x-=deploy*.075-lock*.04;parts.head.position.z+=lock*.045;}
-    if(parts.legs[0]){parts.legs[0].rotation.z-=active*.11;parts.legs[0].position.x-=active*.025;}
-    if(parts.legs[1]){parts.legs[1].rotation.z+=active*.11;parts.legs[1].position.x+=active*.025;}
-    if(parts.arms[0]){parts.arms[0].rotation.x-=deploy*.25;parts.arms[0].rotation.z-=deploy*.17;}
-    if(parts.arms[1]){parts.arms[1].rotation.x-=deploy*.48;parts.arms[1].rotation.z+=deploy*.1;}
+    if(parts.body)parts.body.position.y-=active*.09;
+    if(rig?.upperTorsoRig){
+      rig.upperTorsoRig.rotation.y=-.32-sweep*.08;
+      rig.upperTorsoRig.rotation.x=.08*active-lockPulse*.025;
+    }
+    if(parts.head){
+      parts.head.rotation.y=.32+sweep*.58;
+      parts.head.rotation.x=-.03+lock*.04;
+    }
+    parts.legs.forEach((leg,idx)=>{
+      const isRight=idx===0;
+      leg.rotation.z+=(isRight?-.055:.055)*active;
+      leg.rotation.x+=(isRight?.14:-.22)*active;
+      if(rig?.knees?.[idx])rig.knees[idx].rotation.x+=.36*active;
+      if(rig?.feet?.[idx])rig.feet[idx].rotation.x-=(isRight?.36:.16)*active;
+    });
+    if(parts.arms[0]&&rig?.elbows?.[0]){
+      parts.arms[0].rotation.set(-.36-lockPulse*.05,.14,-.08,"YXZ");
+      rig.elbows[0].rotation.set(-1.20+lockPulse*.04,.14,.02,"YXZ");
+    }
+    if(rig?.weapon){
+      rig.weapon.rotation.set(Math.PI*.50,.04,.04,"YXZ");
+      rig.weapon.position.y+=lockPulse*.050;
+    }
     if(rig){
-      rig.chestCore.rotation.z+=time*(4+lock*8);
-      rig.chestHalo.rotation.z-=time*(2+lock*5);
-      rig.chestCore.scale.multiplyScalar(1+arc*.32+lockPulse*.16);
-      rig.scanLens.scale.multiplyScalar(1+deploy*.45+lockPulse*.5);
-      rig.visor.scale.x*=1+deploy*.08;
-      rig.weapon.position.z-=lockPulse*.18;
-      rig.weaponCell.scale.multiplyScalar(1+lock*.25+lockPulse*.3);
-      rig.muzzle.visible=lock>.25&&lockPulse>.22;
-      if(rig.muzzle.visible)rig.muzzle.scale.multiplyScalar(1+lockPulse*1.4);
-      rig.beacon.rotation.y+=time*(7+lock*6);
-      rig.shoulderLights.forEach((light,index)=>{light.visible=Math.sin(time*13+index*Math.PI)>-.15;light.scale.multiplyScalar(1+lockPulse*.25);});
+      solveHumanoidLeftArmIK(actor.group,rig.upperTorsoRig,parts.arms[1],rig.elbows?.[1],rig.upperArmLen||.305,rig.foreArmLen||.285,rig.foregripAnchor);
+      if(rig.scanLens)rig.scanLens.scale.copy(rig.scanLens.userData.baseScale).multiplyScalar(1+deploy*.25+lockPulse*.35);
+      if(rig.rangefinderLens){
+        rig.rangefinderLens.visible=true;
+        rig.rangefinderLens.scale.copy(rig.rangefinderLens.userData.baseScale).multiplyScalar(1+deploy*.35+lockPulse*.55);
+      }
+      if(rig.statusLed)rig.statusLed.visible=Math.sin(time*14)>-.15;
+      rig.muzzle.visible=lock>.25&&lockPulse>.38;
+      if(rig.muzzle.visible){
+        rig.muzzle.scale.copy(rig.muzzle.userData.baseScale).multiplyScalar(.88+lockPulse*.60);
+        rig.muzzle.rotation.z=time*42;
+      }
     }
   }
   else if(motion==="scanning"){if(parts.head)parts.head.rotation.y+=Math.sin(p*Math.PI*4)*.65;parts.glows.forEach((part)=>part.scale.multiplyScalar(1+arc*.25));}

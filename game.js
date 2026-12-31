@@ -11,7 +11,7 @@ import {
 import {createAbilityVisual,advanceAbilityVisual,disposeAbilityVisual,indicatorColor} from "./enemy/ability-visuals.js";
 import {applyEnemyPose,applyEnemyDeathPose,applyCrawlerMalfunctionEffects,setEnemyEffectQuality} from "./enemy/animation-runtime.js";
 import {applyEnemySkillPose,captureEnemySkillPose,getScrapBurrowGroundPosition,getScrapBurrowPhase,setEnemySkillEffectQuality} from "./enemy/skill-presentation.js";
-import {createCoopClient} from "./coop.js";
+import {createCoopClient, preloadPeerJS} from "./coop.js";
 import {createWeaponAudio} from "./weapon-audio.js";
 import {createWeaponLibrary, buildWeaponModel} from "./weapon-models.js";
 import {createWeaponAnimator} from "./weapon-animator.js";
@@ -4074,6 +4074,7 @@ window.__setBeachCyclePhase = (p) => {
 };
 
 let _startupCompiled = false;
+let _navGridInitialized = false;
 function applyArenaMap(mapId = "orbital") {
   activeMapId = mapId === "beach" ? "beach" : "orbital";
   const isBeach = activeMapId === "beach";
@@ -4083,6 +4084,16 @@ function applyArenaMap(mapId = "orbital") {
   obstacles.length = 0;
   obstacles.push(...sharedObstacles, ...(isBeach ? beachObstacles : orbitalObstacles));
   syncActiveShootableSurfaces();
+  if (_navGridInitialized) {
+    buildNavigationGrid();
+    rebuildFlowField();
+    if (typeof enemies !== "undefined") {
+      for (let i = 0; i < enemies.length; i += 1) {
+        enemies[i].pathVersion = -1;
+        enemies[i].pathRebuildAt = 0;
+      }
+    }
+  }
 
   ground.material = isBeach ? beachSandMaterial : groundMaterial;
   auxiliaryFloor.material = isBeach ? beachSandMaterial : groundMaterial;
@@ -4567,19 +4578,19 @@ function enemyRepairSurfacePosition(enemy,dronePosition,anchorPosition,target=re
 }
 
 function buildRepairDroneRoute(start,end){
-  const startCell=nearestWalkableCell(worldToNav(start.x),worldToNav(start.z));
-  const endCell=nearestWalkableCell(worldToNav(end.x),worldToNav(end.z));
+  const startCell=nearestWalkableCell(worldToNavX(start.x),worldToNavZ(start.z));
+  const endCell=nearestWalkableCell(worldToNavX(end.x),worldToNavZ(end.z));
   const direct={points:[start.clone(),end.clone()],cumulative:[0,Math.hypot(end.x-start.x,end.z-start.z)]};direct.totalLength=direct.cumulative[1];
   if(!startCell||!endCell)return direct;
-  const parents=new Int32Array(NAV_SIZE*NAV_SIZE);parents.fill(-1);
-  const queue=new Int32Array(NAV_SIZE*NAV_SIZE);let head=0,tail=0;
+  const parents=new Int32Array(NAV_CELLS);parents.fill(-1);
+  const queue=new Int32Array(NAV_CELLS);let head=0,tail=0;
   const startIndex=navIndex(startCell.x,startCell.z),endIndex=navIndex(endCell.x,endCell.z);
   queue[tail++]=startIndex;parents[startIndex]=startIndex;
   const directions=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
   while(head<tail&&parents[endIndex]===-1){
-    const current=queue[head++],cx=current%NAV_SIZE,cz=Math.floor(current/NAV_SIZE);
+    const current=queue[head++],cx=current%NAV_COLS,cz=(current-cx)/NAV_COLS;
     for(const [dx,dz] of directions){
-      const nx=cx+dx,nz=cz+dz;if(nx<0||nz<0||nx>=NAV_SIZE||nz>=NAV_SIZE)continue;
+      const nx=cx+dx,nz=cz+dz;if(nx<0||nz<0||nx>=NAV_COLS||nz>=NAV_ROWS)continue;
       const next=navIndex(nx,nz);if(!navWalkable[next]||parents[next]!==-1)continue;
       if(dx!==0&&dz!==0&&(!navWalkable[navIndex(cx+dx,cz)]||!navWalkable[navIndex(cx,cz+dz)]))continue;
       parents[next]=current;queue[tail++]=next;
@@ -4592,13 +4603,15 @@ function buildRepairDroneRoute(start,end){
   let previousDx=null,previousDz=null;
   for(let index=1;index<cells.length;index+=1){
     const previous=cells[index-1],cell=cells[index];
-    const dx=cell%NAV_SIZE-previous%NAV_SIZE,dz=Math.floor(cell/NAV_SIZE)-Math.floor(previous/NAV_SIZE);
+    const px=previous%NAV_COLS,pz=(previous-px)/NAV_COLS;
+    const cx=cell%NAV_COLS,cz=(cell-cx)/NAV_COLS;
+    const dx=cx-px,dz=cz-pz;
     if(previousDx!==null&&(dx!==previousDx||dz!==previousDz)){
-      points.push(new THREE.Vector3(navToWorld(previous%NAV_SIZE),0,navToWorld(Math.floor(previous/NAV_SIZE))));
+      points.push(new THREE.Vector3(navToWorldX(px),0,navToWorldZ(pz)));
     }
     previousDx=dx;previousDz=dz;
   }
-  if(cells.length>1){const last=cells[cells.length-1];points.push(new THREE.Vector3(navToWorld(last%NAV_SIZE),0,navToWorld(Math.floor(last/NAV_SIZE))));}
+  if(cells.length>1){const last=cells[cells.length-1],lx=last%NAV_COLS,lz=(last-lx)/NAV_COLS;points.push(new THREE.Vector3(navToWorldX(lx),0,navToWorldZ(lz)));}
   points.push(end.clone());
   const cumulative=[0];
   for(let index=1;index<points.length;index+=1)cumulative.push(cumulative[index-1]+Math.hypot(points[index].x-points[index-1].x,points[index].z-points[index-1].z));
@@ -5068,6 +5081,338 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
         textures: renderer.info.memory.textures,
       };
     },
+    getNavDebug: () => ({
+      mapId: activeMapId,
+      cols: NAV_COLS,
+      rows: NAV_ROWS,
+      step: NAV_STEP,
+      minX: NAV_MIN_X,
+      minZ: NAV_MIN_Z,
+      walkableCount: navWalkable.reduce((a, b) => a + b, 0),
+      navVersion,
+      obstacles: obstacles.filter((b) => !b.playerOnly).map((b) => ({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ, h: b.height || 3 })),
+      playableAreas: PLAYABLE_AREAS,
+    }),
+    runNavSim: ({ mapId = "orbital", playerPos = [0, 1.7, 10], spawns = [], steps = 240, dt = 1 / 30, withRemotePos = null, withTamedPos = null }) => {
+      applyArenaMap(mapId);
+      for (let i = enemies.length - 1; i >= 0; i -= 1) {
+        removeEnemyFromHitMeshes(enemies[i]);
+        scene.remove(enemies[i].group);
+        disposeEnemyResources(enemies[i]);
+      }
+      enemies.length = 0;
+      tamedEnemies.length = 0;
+      gameOver = false;
+      missionComplete = false;
+      matchStarted = true;
+      godMode = true;
+      camera.position.set(playerPos[0], playerPos[1], playerPos[2]);
+      rebuildFlowField();
+      let tempRemote = null;
+      if (withRemotePos) {
+        tempRemote = createRemotePlayerAvatar("qa-teammate", "QA-MATE");
+        tempRemote.group.position.set(withRemotePos[0], 0, withRemotePos[2]);
+        tempRemote.targetPos.set(withRemotePos[0], 0, withRemotePos[2]);
+        window.__qaForceRemoteTarget = true;
+      }
+      let tempTamed = null;
+      if (withTamedPos) {
+        tempTamed = spawnEnemy(4, false);
+        if (tempTamed) {
+          tempTamed.tamed = true;
+          tempTamed.group.position.set(withTamedPos[0], 0, withTamedPos[2]);
+          tempTamed.abilityAt = 99999;
+          tempTamed.nextAttack = 99999;
+          tamedEnemies.push(tempTamed);
+        }
+      }
+      const list = [];
+      for (const sp of spawns) {
+        const e = spawnEnemy(sp.typeId || 2, false);
+        if (!e) continue;
+        e.group.position.set(sp.x, e.flying ? 1.15 : 0, sp.z);
+        e.abilityAt = 99999;
+        e.nextAttack = 99999;
+        e.pathVersion = -1;
+        list.push({ e, typeId: sp.typeId || 2, trail: [[+sp.x.toFixed(2), +sp.z.toFixed(2)]], stuckFrames: 0, wallHits: 0, hiddenFacingAlignSum: 0, hiddenFacingSamples: 0 });
+      }
+      let simElapsed = clock.elapsedTime + 1;
+      for (let s = 0; s < steps; s += 1) {
+        simElapsed += dt;
+        const prev = list.map((item) => [item.e.group.position.x, item.e.group.position.z]);
+        updateEnemies(dt, simElapsed);
+        for (let i = 0; i < list.length; i += 1) {
+          const item = list[i];
+          const px = item.e.group.position.x;
+          const pz = item.e.group.position.z;
+          if (s % 4 === 0) item.trail.push([+px.toFixed(2), +pz.toFixed(2)]);
+          const mx = px - prev[i][0];
+          const mz = pz - prev[i][1];
+          const moved = Math.hypot(mx, mz);
+          if (!item.e.lineOfSight && moved > 0.04) {
+            const fx = Math.sin(item.e.group.rotation.y);
+            const fz = Math.cos(item.e.group.rotation.y);
+            item.hiddenFacingAlignSum += (mx / moved) * fx + (mz / moved) * fz;
+            item.hiddenFacingSamples += 1;
+          }
+          const goalPos = withTamedPos || withRemotePos || playerPos;
+          const distToTgt = Math.hypot(px - goalPos[0], pz - goalPos[2]);
+          if (distToTgt > item.e.type.range * 1.05 && moved < 0.008) item.stuckFrames += 1;
+          if (enemyCollides(px, pz, 0.25)) item.wallHits += 1;
+        }
+      }
+      window.__qaForceRemoteTarget = false;
+      if (tempRemote) removeRemotePlayer("qa-teammate");
+      return {
+        hostiles: list.map((item) => {
+          const px = item.e.group.position.x;
+          const pz = item.e.group.position.z;
+          return {
+            typeId: item.typeId,
+            name: item.e.type.name,
+            end: [+px.toFixed(2), +pz.toFixed(2)],
+            distPlayer: +Math.hypot(px - playerPos[0], pz - playerPos[2]).toFixed(2),
+            distRemote: withRemotePos ? +Math.hypot(px - withRemotePos[0], pz - withRemotePos[2]).toFixed(2) : null,
+            distTamed: withTamedPos && tempTamed ? +Math.hypot(px - tempTamed.group.position.x, pz - tempTamed.group.position.z).toFixed(2) : null,
+            range: item.e.type.range,
+            stuckFrames: item.stuckFrames,
+            wallHits: item.wallHits,
+            hiddenFacingDot: item.hiddenFacingSamples > 0 ? +(item.hiddenFacingAlignSum / item.hiddenFacingSamples).toFixed(3) : null,
+          };
+        }),
+        tamedEnd: tempTamed ? [+tempTamed.group.position.x.toFixed(2), +tempTamed.group.position.z.toFixed(2)] : null,
+      };
+    },
+    runCollisionSim: () => {
+      applyArenaMap("orbital");
+      const clearAllUnits = () => {
+        for (let i = enemies.length - 1; i >= 0; i -= 1) {
+          removeEnemyFromHitMeshes(enemies[i]);
+          scene.remove(enemies[i].group);
+          disposeEnemyResources(enemies[i]);
+        }
+        enemies.length = 0;
+        tamedEnemies.length = 0;
+      };
+      gameOver = false;
+      missionComplete = false;
+      matchStarted = true;
+      godMode = true;
+      noClipMode = false;
+
+      // Test 1: 8 enemies piled on nearly the same point + boss mass check
+      clearAllUnits();
+      camera.position.set(0, PLAYER.eyeHeight, 16);
+      rebuildFlowField();
+      const swarm = [];
+      const boss = spawnEnemy(19, false); // Titan Guardian (heavy)
+      boss.group.position.set(0, 0, 8);
+      boss.abilityAt = 99999; boss.nextAttack = 99999;
+      swarm.push(boss);
+      for (let i = 0; i < 7; i += 1) {
+        const e = spawnEnemy(i % 2 === 0 ? 3 : 5, false);
+        e.group.position.set((i - 3) * 0.08, 0, 8 + (i % 3) * 0.08);
+        e.abilityAt = 99999; e.nextAttack = 99999;
+        swarm.push(e);
+      }
+      let simT = clock.elapsedTime + 1;
+      for (let s = 0; s < 45; s += 1) { simT += 1 / 60; updateEnemies(1 / 60, simT); }
+      let maxUnitOverlap = 0;
+      let anyOutOfBounds = false;
+      for (let i = 0; i < swarm.length; i += 1) {
+        const a = swarm[i];
+        const rA = getUnitBodyRadius(a);
+        if (enemyCollides(a.group.position.x, a.group.position.z, rA * 0.9)) anyOutOfBounds = true;
+        for (let j = i + 1; j < swarm.length; j += 1) {
+          const b = swarm[j];
+          const rB = getUnitBodyRadius(b);
+          const d = Math.hypot(b.group.position.x - a.group.position.x, b.group.position.z - a.group.position.z);
+          const ov = (rA + rB) - d;
+          if (ov > maxUnitOverlap) maxUnitOverlap = ov;
+        }
+      }
+
+      // Test 2: Player walking straight into a heavy boss vs jumping over a Glow Rat
+      clearAllUnits();
+      const wallBoss = spawnEnemy(19, false);
+      wallBoss.group.position.set(0, 0, 10);
+      wallBoss.abilityAt = 99999; wallBoss.nextAttack = 99999;
+      camera.position.set(0, PLAYER.eyeHeight, 12);
+      const bossStartZ = wallBoss.group.position.z;
+      _playerMoveDirX = 0; _playerMoveDirZ = -1;
+      for (let s = 0; s < 40; s += 1) {
+        camera.position.z -= 5.6 * (1 / 60);
+        resolvePlayerUnitCollisions(1 / 60, simT + s / 60);
+      }
+      const distPlayerToBoss = Math.hypot(camera.position.x - wallBoss.group.position.x, camera.position.z - wallBoss.group.position.z);
+      const bossMinDist = PLAYER.radius + getUnitBodyRadius(wallBoss);
+      const bossShift = Math.hypot(wallBoss.group.position.x, wallBoss.group.position.z - bossStartZ);
+
+      // Jump-over Glow Rat test
+      clearAllUnits();
+      const rat = spawnEnemy(3, false);
+      rat.group.position.set(0, 0, 10);
+      rat.abilityAt = 99999; rat.nextAttack = 99999;
+      camera.position.set(0, PLAYER.eyeHeight + 1.05, 11.2); // jumping high over rat
+      for (let s = 0; s < 25; s += 1) {
+        camera.position.z -= 5.6 * (1 / 60);
+        resolvePlayerUnitCollisions(1 / 60, simT + s / 60);
+      }
+      const jumpedPastRat = camera.position.z < 9.5;
+
+      // Test 3: Player sprinting straight through 3 Tamed Companions on a narrow bridge (x=-8.25, z=-26)
+      clearAllUnits();
+      for (let i = 0; i < 3; i += 1) {
+        const ally = spawnEnemy(5, false);
+        ally.tamed = true;
+        ally.group.position.set(-8.25 + (i - 1) * 0.45, 0, -26.0);
+        ally.abilityAt = 99999; ally.nextAttack = 99999;
+        tamedEnemies.push(ally);
+      }
+      camera.position.set(-8.25, PLAYER.eyeHeight, -23.2);
+      _playerMoveDirX = 0; _playerMoveDirZ = -1;
+      for (let s = 0; s < 90; s += 1) {
+        const nz = camera.position.z - 8.0 * (1 / 60);
+        if (!collides(camera.position.x, nz)) camera.position.z = nz;
+        resolvePlayerUnitCollisions(1 / 60, simT + s / 60);
+        updateEnemies(1 / 60, simT + s / 60);
+      }
+      const crossedBridgePastAllies = camera.position.z < -28.0;
+      const playerBridgeEndZ = +camera.position.z.toFixed(2);
+      const alliesInBounds = tamedEnemies.every((a) => !enemyCollides(a.group.position.x, a.group.position.z, getUnitBodyRadius(a) * 0.85));
+
+      // Test 5: Strict Trap — 6 Rust Guards surrounding player 360°; player sprints hard into ring,
+      // must remain trapped until 1 guard dies to open a gap!
+      clearAllUnits();
+      camera.position.set(0, PLAYER.eyeHeight, 10);
+      const ringGuards = [];
+      for (let i = 0; i < 6; i += 1) {
+        const ang = (i / 6) * Math.PI * 2; // i=0 is at +Z (0, 10.82), i=3 is straight ahead at -Z (0, 9.18)
+        const g = spawnEnemy(5, false); // Rust Guard (normal melee bot!)
+        g.group.position.set(Math.sin(ang) * 0.80, 0, 10 + Math.cos(ang) * 0.80);
+        g.abilityAt = 99999; g.nextAttack = 99999;
+        ringGuards.push(g);
+      }
+      _playerMoveDirX = 0; _playerMoveDirZ = -1;
+      for (let s = 0; s < 45; s += 1) {
+        const nz = camera.position.z - 9.0 * (1 / 60);
+        if (!collides(camera.position.x, nz)) camera.position.z = nz;
+        resolvePlayerUnitCollisions(1 / 60, simT + s / 60);
+      }
+      const trappedOffset = Math.hypot(camera.position.x, camera.position.z - 10);
+      const surroundTrapped = trappedOffset < 0.35;
+      // Now kill the front guard (i=3 at -Z) -> player must escape cleanly through the gap!
+      ringGuards[3].dying = true;
+      ringGuards[3].alive = false;
+      for (let s = 0; s < 45; s += 1) {
+        const nz = camera.position.z - 9.0 * (1 / 60);
+        if (!collides(camera.position.x, nz)) camera.position.z = nz;
+        resolvePlayerUnitCollisions(1 / 60, simT + (45 + s) / 60);
+      }
+      const escapedAfterKill = camera.position.z < 7.0;
+
+      // Test 4: Player vs Remote Co-op Teammate soft separation
+      clearAllUnits();
+      const mate = createRemotePlayerAvatar("qa-col-mate", "MATE");
+      mate.group.position.set(0, 0, 10);
+      camera.position.set(0.05, PLAYER.eyeHeight, 10.1);
+      _playerMoveDirX = 0; _playerMoveDirZ = 0;
+      for (let s = 0; s < 30; s += 1) resolvePlayerUnitCollisions(1 / 60, simT + s / 60);
+      const mateDist = Math.hypot(camera.position.x - mate.group.position.x, camera.position.z - mate.group.position.z);
+      removeRemotePlayer("qa-col-mate");
+      _playerMoveDirX = 0; _playerMoveDirZ = 0;
+
+      return {
+        maxUnitOverlap: +maxUnitOverlap.toFixed(3),
+        anyOutOfBounds,
+        distPlayerToBoss: +distPlayerToBoss.toFixed(3),
+        bossMinDist: +bossMinDist.toFixed(3),
+        bossShift: +bossShift.toFixed(3),
+        jumpedPastRat,
+        crossedBridgePastAllies,
+        playerBridgeEndZ,
+        alliesInBounds,
+        surroundTrapped,
+        trappedOffset: +trappedOffset.toFixed(3),
+        escapedAfterKill,
+        mateDist: +mateDist.toFixed(3),
+      };
+    },
+    inspectCrawlerPose: ({ typeId = 1, mapId = "beach", camPos = [1.4, 0.95, 1.85], lookAt = [0, 0.28, 0.05], mode = "idle", time = 0.5, scaleOverride = 1.0 }) => {
+      applyArenaMap(mapId);
+      if (mapId === "beach" && typeof window.__setBeachCyclePhase === "function") window.__setBeachCyclePhase(0.24);
+      menu.classList.add("hidden");
+      hud.classList.add("hidden");
+      introActive = false;
+      enemyIntroActive = false;
+      matchStarted = false;
+      currentWave = 0;
+      godMode = true;
+      for (let i = enemies.length - 1; i >= 0; i -= 1) {
+        removeEnemyFromHitMeshes(enemies[i]);
+        scene.remove(enemies[i].group);
+        disposeEnemyResources(enemies[i]);
+      }
+      enemies.length = 0;
+      tamedEnemies.length = 0;
+      for (const m of Object.values(allWeaponModels)) m.visible = false;
+      if (gun) gun.visible = false;
+      if (playerOperative?.group) playerOperative.group.visible = false;
+
+      const e = spawnEnemy(typeId, false);
+      const studioZ = 15;
+      e.group.position.set(0, 0, studioZ);
+      e.group.rotation.set(0, 0, 0);
+      e.group.scale.setScalar(scaleOverride);
+      e.baseScale = e.group.scale.clone();
+      e.deathBaseY = 0;
+      e.deathBaseRotationY = 0;
+      e.skillPoseSnapshots = captureEnemySkillPose(e.group);
+      hideHostileTracking(e);
+
+      if (mode === "idle") {
+        applyEnemyPose(e, { elapsed: time, movementAmount: 0, walkPhase: 0, attackStrength: 0, stunnedProgress: null });
+      } else if (mode === "walk") {
+        e.crawlerMovementBlend = 1;
+        e.brokenDroneMovementBlend = 1;
+        e.glowRatMovementBlend = 1;
+        e.patrolBotMovementBlend = 1;
+        e.rustGuardMovementBlend = 1;
+        applyEnemyPose(e, { elapsed: time, movementAmount: 1, walkPhase: time * 4.5, attackStrength: 0, stunnedProgress: null });
+      } else if (mode === "attack") {
+        e.crawlerMovementBlend = 0.4;
+        e.brokenDroneMovementBlend = 0.3;
+        e.glowRatMovementBlend = 0.4;
+        e.patrolBotMovementBlend = 0.2;
+        e.rustGuardMovementBlend = 0.3;
+        applyEnemyPose(e, { elapsed: time, movementAmount: 0.2, walkPhase: time * 3.0, attackStrength: 0.85, stunnedProgress: null });
+      } else if (mode === "skill" || mode === "burrow") {
+        applyEnemyPose(e, { elapsed: time, movementAmount: 0, walkPhase: 0, attackStrength: 0, stunnedProgress: null });
+        const def = getEnemyDefinition(typeId);
+        applyEnemySkillPose(e, def, time, def.animations.skillDuration || 2.4, { previewMotion: false });
+      } else if (mode === "stun") {
+        applyEnemyPose(e, { elapsed: time, movementAmount: 0, walkPhase: 0, attackStrength: 0, stunnedProgress: 0.45 });
+        keepEnemyAboveArenaFloor(e);
+      } else if (mode === "death") {
+        applyEnemyDeathPose(e, time);
+      }
+
+      camera.position.set(camPos[0], camPos[1], camPos[2] + studioZ);
+      camera.lookAt(lookAt[0], lookAt[1], lookAt[2] + studioZ);
+      camera.updateMatrixWorld(true);
+      renderer.render(scene, camera);
+
+      let meshCount = 0;
+      let triCount = 0;
+      e.group.traverse((o) => {
+        if (o.isMesh && o.visible && !o.userData.hostileTrackingShell && !o.userData.crawlerDamageFx) {
+          meshCount += 1;
+          const g = o.geometry;
+          if (g) triCount += g.index ? g.index.count / 3 : (g.attributes?.position?.count || 0) / 3;
+        }
+      });
+      return { meshCount, triCount: Math.round(triCount), calls: renderer.info.render.calls };
+    },
     tickUpdate: (dt = 0.016) => {
       updateBulletVfx(dt);
       weaponAnimator.update({
@@ -5088,6 +5433,61 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
         povDetail: 1,
         enableCasings: true,
       });
+    },
+    getCoopDebug: () => ({
+      mode: coop?.state?.mode || "solo",
+      code: coop?.state?.code || "",
+      connected: Boolean(coop?.state?.connected),
+      signalingHealthy: Boolean(coop?.isSignalingHealthy?.()),
+      started: Boolean(coop?.state?.started),
+      mapId: activeMapId,
+      localSlot: coop?.state?.localSlot ?? 0,
+      roster: coop?.getRoster?.() || [],
+      remotePlayers: Array.from(remotePlayers.values()).map((a) => ({
+        id: a.id, name: a.name, x: +a.group.position.x.toFixed(2), z: +a.group.position.z.toFixed(2), alive: a.alive !== false,
+      })),
+      enemiesCount: enemies.filter((e) => e.alive && !e.tamed).length,
+      dyingCount: enemies.filter((e) => e.dying).length,
+      remoteEnemiesCount: remoteEnemies.size,
+      remoteEnemiesSample: Array.from(remoteEnemies.values()).slice(0, 4).map((e) => ({
+        netId: e.netId, typeId: e.typeId, x: +e.group.position.x.toFixed(2), z: +e.group.position.z.toFixed(2), hp: Math.ceil(e.health),
+      })),
+      hostEnemiesSample: enemies.filter((e) => e.alive && !e.tamed).slice(0, 4).map((e) => ({
+        netId: e.netId, typeId: e.typeId, x: +e.group.position.x.toFixed(2), z: +e.group.position.z.toFixed(2), hp: Math.ceil(e.health),
+      })),
+      projectilesCount: enemyProjectiles.length,
+      currentWave,
+      waveActive,
+      nextWaveMs: nextWaveAt > performance.now() ? Math.round(nextWaveAt - performance.now()) : 0,
+      beachDayTime: +beachDayTime.toFixed(1),
+      matchStarted,
+      hudVisible: !hud.classList.contains("hidden"),
+      deployPromptVisible: !coopDeployPromptEl?.classList.contains("hidden"),
+      menuVisible: !menu.classList.contains("hidden"),
+      playBtnText: playButtonLabelEl?.textContent || "",
+      playBtnDisabled: Boolean(playButtonEl?.disabled),
+      statusText: statusEl?.textContent || "",
+      runPoints,
+      runCredits,
+      camPos: [+camera.position.x.toFixed(2), +camera.position.y.toFixed(2), +camera.position.z.toFixed(2)],
+    }),
+    qaCoopStartWave1: () => {
+      if (introActive) finishIntroCinematic();
+      clearTimeout(nextWaveTimer);
+      beginWave(1);
+      // Also spawn a Patrol Bot (ranged) so we can verify ranged projectiles + kills!
+      const pb = spawnEnemy(4, false, { x: 0, y: 0, z: 4, ry: 0 });
+      fireEnemyProjectile(pb, false, Array.from(remotePlayers.values())[0] || null);
+      return { wave: currentWave, testNetId: pb.netId, testHp: pb.health };
+    },
+    qaCoopClientShootEnemy: (netId, dmg = 999) => {
+      const e = remoteEnemies.get(netId);
+      if (!e) return { ok: false, reason: "enemy-not-found" };
+      damageEnemy(e, dmg, "head", true);
+      return { ok: true, localHpAfter: e.health };
+    },
+    qaCoopCompleteWave: () => {
+      if (coop?.isHost()) completeWave();
     },
   };
 }
@@ -5886,53 +6286,174 @@ const hostileVisibilityRaycaster = new THREE.Raycaster();
 const hostileVisibilityPoint = new THREE.Vector3();
 const hostileProjectedPoint = new THREE.Vector3();
 const hostileVisibilityDirection = new THREE.Vector3();
-const NAV_STEP = 1.4;
-const NAV_MIN = -50.4;
-const NAV_SIZE = 55;
-const navWalkable = new Uint8Array(NAV_SIZE * NAV_SIZE);
-const navDistance = new Int16Array(NAV_SIZE * NAV_SIZE);
+const NAV_STEP = 0.85;
+const NAV_MIN_X = -24.65;
+const NAV_MIN_Z = -50.15;
+const NAV_COLS = 59;
+const NAV_ROWS = 89;
+const NAV_CELLS = NAV_COLS * NAV_ROWS;
+const navWalkable = new Uint8Array(NAV_CELLS);
+const navClearance = new Uint8Array(NAV_CELLS);
+const navDistance = new Int32Array(NAV_CELLS);
 let navRefresh = 0;
 let navVersion = 0;
 let navTargetIndex = -1;
 
+// True circle-vs-AABB collision test (zero allocs, rolls cleanly around corners).
 function enemyCollides(x, z, radius = .42) {
-  if (!insidePlayableArea(x,z,radius)) return true;
-  return obstacles.some((box) =>
-    !box.playerOnly &&
-    x + radius > box.minX && x - radius < box.maxX &&
-    z + radius > box.minZ && z - radius < box.maxZ
-  );
+  if (!insidePlayableArea(x, z, radius)) return true;
+  const rSq = radius * radius;
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const box = obstacles[i];
+    if (box.playerOnly) continue;
+    const cx = x < box.minX ? box.minX : x > box.maxX ? box.maxX : x;
+    const cz = z < box.minZ ? box.minZ : z > box.maxZ ? box.maxZ : z;
+    const dx = x - cx;
+    const dz = z - cz;
+    if (dx * dx + dz * dz < rSq) return true;
+  }
+  return false;
+}
+
+const _slideTmp = { x: 0, z: 0, nx: 0, nz: 0, hit: false };
+
+function _pushOutObstacles(x, z, radius) {
+  let px = x;
+  let pz = z;
+  let hit = false;
+  let hitNx = 0;
+  let hitNz = 0;
+  const rSq = radius * radius;
+  for (let iter = 0; iter < 2; iter += 1) {
+    let pushed = false;
+    for (let i = 0; i < obstacles.length; i += 1) {
+      const box = obstacles[i];
+      if (box.playerOnly) continue;
+      const cx = px < box.minX ? box.minX : px > box.maxX ? box.maxX : px;
+      const cz = pz < box.minZ ? box.minZ : pz > box.maxZ ? box.maxZ : pz;
+      const dx = px - cx;
+      const dz = pz - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= rSq) continue;
+      hit = true;
+      pushed = true;
+      if (dSq > 1e-8) {
+        const d = Math.sqrt(dSq);
+        const nx = dx / d;
+        const nz = dz / d;
+        const push = radius - d + 0.002;
+        px += nx * push;
+        pz += nz * push;
+        hitNx = nx;
+        hitNz = nz;
+      } else {
+        const dl = Math.abs(px - box.minX);
+        const dr = Math.abs(box.maxX - px);
+        const db = Math.abs(pz - box.minZ);
+        const df = Math.abs(box.maxZ - pz);
+        const m = Math.min(dl, dr, db, df);
+        if (m === dl) { px = box.minX - radius - 0.002; hitNx = -1; hitNz = 0; }
+        else if (m === dr) { px = box.maxX + radius + 0.002; hitNx = 1; hitNz = 0; }
+        else if (m === db) { pz = box.minZ - radius - 0.002; hitNx = 0; hitNz = -1; }
+        else { pz = box.maxZ + radius + 0.002; hitNx = 0; hitNz = 1; }
+      }
+    }
+    if (!pushed) break;
+  }
+  _slideTmp.x = px;
+  _slideTmp.z = pz;
+  _slideTmp.hit = hit;
+  _slideTmp.nx = hitNx;
+  _slideTmp.nz = hitNz;
+  return _slideTmp;
+}
+
+function moveEnemyWithSlide(pos, stepX, stepZ, radius, delta) {
+  const tryX = pos.x + stepX * delta;
+  const tryZ = pos.z + stepZ * delta;
+  const full = _pushOutObstacles(tryX, tryZ, radius);
+  if (insidePlayableArea(full.x, full.z, radius)) {
+    pos.x = full.x;
+    pos.z = full.z;
+    return full.hit;
+  }
+  // Smooth axis-slide along arena perimeter walls & bridge edges.
+  let moved = false;
+  const slideX = _pushOutObstacles(tryX, pos.z, radius);
+  if (insidePlayableArea(slideX.x, slideX.z, radius)) {
+    pos.x = slideX.x;
+    pos.z = slideX.z;
+    moved = true;
+  }
+  const slideZ = _pushOutObstacles(pos.x, tryZ, radius);
+  if (insidePlayableArea(slideZ.x, slideZ.z, radius)) {
+    pos.x = slideZ.x;
+    pos.z = slideZ.z;
+    moved = true;
+  }
+  return !moved || full.hit;
 }
 
 function navIndex(x, z) {
-  return z * NAV_SIZE + x;
+  return z * NAV_COLS + x;
 }
 
-function worldToNav(value) {
-  return THREE.MathUtils.clamp(Math.round((value - NAV_MIN) / NAV_STEP), 0, NAV_SIZE - 1);
+function worldToNavX(value) {
+  return THREE.MathUtils.clamp(Math.round((value - NAV_MIN_X) / NAV_STEP), 0, NAV_COLS - 1);
 }
 
-function navToWorld(cell) {
-  return NAV_MIN + cell * NAV_STEP;
+function worldToNavZ(value) {
+  return THREE.MathUtils.clamp(Math.round((value - NAV_MIN_Z) / NAV_STEP), 0, NAV_ROWS - 1);
+}
+
+function navToWorldX(cell) {
+  return NAV_MIN_X + cell * NAV_STEP;
+}
+
+function navToWorldZ(cell) {
+  return NAV_MIN_Z + cell * NAV_STEP;
 }
 
 function buildNavigationGrid() {
-  for (let z = 0; z < NAV_SIZE; z += 1) {
-    for (let x = 0; x < NAV_SIZE; x += 1) {
-      navWalkable[navIndex(x, z)] = enemyCollides(navToWorld(x), navToWorld(z), .52) ? 0 : 1;
+  for (let z = 0; z < NAV_ROWS; z += 1) {
+    const wz = navToWorldZ(z);
+    for (let x = 0; x < NAV_COLS; x += 1) {
+      const wx = navToWorldX(x);
+      const idx = navIndex(x, z);
+      if (enemyCollides(wx, wz, .44)) {
+        navWalkable[idx] = 0;
+        navClearance[idx] = 0;
+      } else {
+        navWalkable[idx] = 1;
+        navClearance[idx] = enemyCollides(wx, wz, .72) ? 1 : enemyCollides(wx, wz, 1.05) ? 2 : 3;
+      }
     }
   }
+  _navGridInitialized = true;
 }
 
 function nearestWalkableCell(startX, startZ) {
   if (navWalkable[navIndex(startX, startZ)]) return { x: startX, z: startZ };
-  for (let radius = 1; radius < 6; radius += 1) {
+  let bestX = -1;
+  let bestZ = -1;
+  let bestScore = 1e9;
+  for (let radius = 1; radius < 8; radius += 1) {
     for (let z = startZ - radius; z <= startZ + radius; z += 1) {
+      if (z < 0 || z >= NAV_ROWS) continue;
       for (let x = startX - radius; x <= startX + radius; x += 1) {
-        if (x < 0 || z < 0 || x >= NAV_SIZE || z >= NAV_SIZE) continue;
-        if (navWalkable[navIndex(x, z)]) return { x, z };
+        if (x < 0 || x >= NAV_COLS) continue;
+        if (Math.abs(x - startX) !== radius && Math.abs(z - startZ) !== radius) continue;
+        const idx = navIndex(x, z);
+        if (!navWalkable[idx]) continue;
+        const score = (x - startX) * (x - startX) + (z - startZ) * (z - startZ) - navClearance[idx] * 0.15;
+        if (score < bestScore) {
+          bestScore = score;
+          bestX = x;
+          bestZ = z;
+        }
       }
     }
+    if (bestX !== -1) return { x: bestX, z: bestZ };
   }
   return null;
 }
@@ -5940,8 +6461,18 @@ function nearestWalkableCell(startX, startZ) {
 const _enemyBroadSphere = new THREE.Sphere();
 const _tracerEnd = new THREE.Vector3();
 const _tamedProjectedPoint = new THREE.Vector3();
-const _navQueue = new Int32Array(55 * 55);
 const _navStepDirs = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+const _dijkHeapCell = new Int32Array(NAV_CELLS * 2);
+const _dijkHeapDist = new Int32Array(NAV_CELLS * 2);
+const _astarG = new Int32Array(NAV_CELLS);
+const _astarParent = new Int32Array(NAV_CELLS);
+const _astarStamp = new Uint32Array(NAV_CELLS);
+const _astarHeapCell = new Int32Array(NAV_CELLS * 2);
+const _astarHeapF = new Int32Array(NAV_CELLS * 2);
+let _astarRunId = 1;
+const _rawPathX = new Float32Array(256);
+const _rawPathZ = new Float32Array(256);
+const _revCells = new Int32Array(256);
 
 // Ultra-fast pure-math 3D AABB slab segment occlusion test (~0.002ms, 0 allocs!).
 // Replaces expensive Raycaster.intersectObjects(shootableSurfaces) for AI LOS & tracking!
@@ -5993,130 +6524,818 @@ function segmentBlockedByObstacles(ax, ay, az, bx, by, bz) {
   return false;
 }
 
+// 2D ground-corridor clearance check (ignores height so low sandbags/crates block walking,
+// and verifies playable-area continuity so enemies never shortcut across bridge void gaps).
+function groundPathClear(ax, az, bx, bz, radius = 0.38) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const distSq = dx * dx + dz * dz;
+  if (distSq < 1e-4) return true;
+
+  // 1) Playable-area continuity check (fast single-rect check first).
+  let sameRect = false;
+  for (let i = 0; i < PLAYABLE_AREAS.length; i += 1) {
+    const a = PLAYABLE_AREAS[i];
+    if (
+      ax - radius >= a.minX && ax + radius <= a.maxX &&
+      az - radius >= a.minZ && az + radius <= a.maxZ &&
+      bx - radius >= a.minX && bx + radius <= a.maxX &&
+      bz - radius >= a.minZ && bz + radius <= a.maxZ
+    ) {
+      sameRect = true;
+      break;
+    }
+  }
+  if (!sameRect) {
+    const dist = Math.sqrt(distSq);
+    const steps = Math.max(2, Math.ceil(dist / 0.65));
+    for (let s = 1; s < steps; s += 1) {
+      const t = s / steps;
+      if (!insidePlayableArea(ax + dx * t, az + dz * t, radius * 0.85)) return false;
+    }
+  }
+
+  // 2) Swept 2D AABB slab intersection against all solid obstacles (ignoring height).
+  const invX = Math.abs(dx) > 1e-6 ? 1 / dx : 1e9;
+  const invZ = Math.abs(dz) > 1e-6 ? 1 / dz : 1e9;
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const box = obstacles[i];
+    if (box.playerOnly) continue;
+    // Adapt padding if either endpoint is already hugging this wall (never causes false block
+    // on front side, while solid interior [minX..maxX] always blocks through-wall paths).
+    let pad = radius;
+    const acx = ax < box.minX ? box.minX : ax > box.maxX ? box.maxX : ax;
+    const acz = az < box.minZ ? box.minZ : az > box.maxZ ? box.maxZ : az;
+    const aDistSq = (ax - acx) * (ax - acx) + (az - acz) * (az - acz);
+    if (aDistSq < pad * pad) pad = Math.min(pad, Math.max(0.16, Math.sqrt(aDistSq) - 0.02));
+    const bcx = bx < box.minX ? box.minX : bx > box.maxX ? box.maxX : bx;
+    const bcz = bz < box.minZ ? box.minZ : bz > box.maxZ ? box.maxZ : bz;
+    const bDistSq = (bx - bcx) * (bx - bcx) + (bz - bcz) * (bz - bcz);
+    if (bDistSq < pad * pad) pad = Math.min(pad, Math.max(0.16, Math.sqrt(bDistSq) - 0.02));
+
+    const minX = box.minX - pad;
+    const maxX = box.maxX + pad;
+    const minZ = box.minZ - pad;
+    const maxZ = box.maxZ + pad;
+    let tmin = 0.01;
+    let tmax = 0.99;
+    if (Math.abs(dx) <= 1e-6) {
+      if (ax < minX || ax > maxX) continue;
+    } else {
+      let t1 = (minX - ax) * invX;
+      let t2 = (maxX - ax) * invX;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    if (Math.abs(dz) <= 1e-6) {
+      if (az < minZ || az > maxZ) continue;
+    } else {
+      let t1 = (minZ - az) * invZ;
+      let t2 = (maxZ - az) * invZ;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+// Weighted Dijkstra flow field (10 cardinal / 14 diagonal + subtle wall-buffer penalty)
+// using a zero-allocation binary min-heap (~0.18ms per rebuild).
 function rebuildFlowField() {
   navDistance.fill(-1);
-  const requestedX = worldToNav(camera.position.x);
-  const requestedZ = worldToNav(camera.position.z);
+  const requestedX = worldToNavX(camera.position.x);
+  const requestedZ = worldToNavZ(camera.position.z);
   const target = nearestWalkableCell(requestedX, requestedZ);
   if (!target) return;
-  let head = 0;
-  let tail = 0;
   const targetIndex = navIndex(target.x, target.z);
   navTargetIndex = navIndex(requestedX, requestedZ);
   navVersion += 1;
   navDistance[targetIndex] = 0;
-  _navQueue[tail++] = targetIndex;
-  while (head < tail) {
-    const current = _navQueue[head++];
-    const cx = current % NAV_SIZE;
-    const cz = (current - cx) / NAV_SIZE;
+
+  let heapSize = 0;
+  _dijkHeapCell[0] = targetIndex;
+  _dijkHeapDist[0] = 0;
+  heapSize = 1;
+
+  while (heapSize > 0) {
+    const current = _dijkHeapCell[0];
+    const currentDist = _dijkHeapDist[0];
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const lastCell = _dijkHeapCell[heapSize];
+      const lastDist = _dijkHeapDist[heapSize];
+      let idx = 0;
+      while (true) {
+        const left = (idx << 1) + 1;
+        if (left >= heapSize) break;
+        const right = left + 1;
+        const smallest = right < heapSize && _dijkHeapDist[right] < _dijkHeapDist[left] ? right : left;
+        if (_dijkHeapDist[smallest] >= lastDist) break;
+        _dijkHeapCell[idx] = _dijkHeapCell[smallest];
+        _dijkHeapDist[idx] = _dijkHeapDist[smallest];
+        idx = smallest;
+      }
+      _dijkHeapCell[idx] = lastCell;
+      _dijkHeapDist[idx] = lastDist;
+    }
+    if (currentDist !== navDistance[current]) continue;
+
+    const cx = current % NAV_COLS;
+    const cz = (current - cx) / NAV_COLS;
     for (let d = 0; d < 8; d += 1) {
       const dx = _navStepDirs[d][0];
       const dz = _navStepDirs[d][1];
       const nx = cx + dx;
       const nz = cz + dz;
-      if (nx < 0 || nz < 0 || nx >= NAV_SIZE || nz >= NAV_SIZE) continue;
+      if (nx < 0 || nz < 0 || nx >= NAV_COLS || nz >= NAV_ROWS) continue;
       const nextIndex = navIndex(nx, nz);
-      if (!navWalkable[nextIndex] || navDistance[nextIndex] !== -1) continue;
-      if (dx !== 0 && dz !== 0 &&
-          (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
-      navDistance[nextIndex] = navDistance[current] + 1;
-      _navQueue[tail++] = nextIndex;
+      if (!navWalkable[nextIndex]) continue;
+      if (d >= 4 && (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
+      const clearance = navClearance[nextIndex];
+      const wallPen = clearance === 1 ? 4 : clearance === 2 ? 1 : 0;
+      const nextDist = currentDist + (d < 4 ? 10 : 14) + wallPen;
+      if (navDistance[nextIndex] === -1 || nextDist < navDistance[nextIndex]) {
+        navDistance[nextIndex] = nextDist;
+        let idx = heapSize++;
+        while (idx > 0) {
+          const parent = (idx - 1) >> 1;
+          if (_dijkHeapDist[parent] <= nextDist) break;
+          _dijkHeapCell[idx] = _dijkHeapCell[parent];
+          _dijkHeapDist[idx] = _dijkHeapDist[parent];
+          idx = parent;
+        }
+        _dijkHeapCell[idx] = nextIndex;
+        _dijkHeapDist[idx] = nextDist;
+      }
     }
   }
 }
 
-function getFlowDirection(position, output) {
-  const cx = worldToNav(position.x);
-  const cz = worldToNav(position.z);
-  let bestX = cx;
-  let bestZ = cz;
-  let bestDistance = navDistance[navIndex(cx, cz)];
-  for (let dz = -1; dz <= 1; dz += 1) {
-    for (let dx = -1; dx <= 1; dx += 1) {
-      if (dx === 0 && dz === 0) continue;
+// Greedy furthest-visible string-pulling smoother: collapses stair-stepped grid cells into
+// 1-4 crisp direct corner waypoints so enemies cut cleanly around obstacles.
+function _stringPullIntoPath(rawCount, clearance, targetPath) {
+  targetPath.length = 0;
+  if (rawCount <= 1) return targetPath;
+  let anchor = 0;
+  let guard = 0;
+  while (anchor < rawCount - 1 && guard++ < 64) {
+    let best = anchor + 1;
+    for (let j = rawCount - 1; j > anchor + 1; j -= 1) {
+      if (groundPathClear(_rawPathX[anchor], _rawPathZ[anchor], _rawPathX[j], _rawPathZ[j], clearance)) {
+        best = j;
+        break;
+      }
+    }
+    targetPath.push({ x: _rawPathX[best], z: _rawPathZ[best] });
+    anchor = best;
+  }
+  return targetPath;
+}
+
+function buildSmoothedPathFromFlow(ex, ez, tx, tz, clearance, flankSign, outPath = []) {
+  const start = nearestWalkableCell(worldToNavX(ex), worldToNavZ(ez));
+  if (!start) {
+    outPath.length = 0;
+    outPath.push({ x: tx, z: tz });
+    return outPath;
+  }
+  let count = 0;
+  _rawPathX[count] = ex;
+  _rawPathZ[count] = ez;
+  count += 1;
+
+  let cx = start.x;
+  let cz = start.z;
+  const startIdx = navIndex(cx, cz);
+  if (navDistance[startIdx] < 0) {
+    outPath.length = 0;
+    outPath.push({ x: tx, z: tz });
+    return outPath;
+  }
+
+  for (let step = 0; step < 220 && count < 252; step += 1) {
+    const curDist = navDistance[navIndex(cx, cz)];
+    if (curDist <= 0) break;
+    let bestX = cx;
+    let bestZ = cz;
+    let bestScore = curDist * 100;
+    for (let d = 0; d < 8; d += 1) {
+      const dx = _navStepDirs[d][0];
+      const dz = _navStepDirs[d][1];
       const nx = cx + dx;
       const nz = cz + dz;
-      if (nx < 0 || nz < 0 || nx >= NAV_SIZE || nz >= NAV_SIZE) continue;
-      const distance = navDistance[navIndex(nx, nz)];
-      if (distance >= 0 && (bestDistance < 0 || distance < bestDistance)) {
-        bestDistance = distance;
+      if (nx < 0 || nz < 0 || nx >= NAV_COLS || nz >= NAV_ROWS) continue;
+      if (d >= 4 && (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
+      const nd = navDistance[navIndex(nx, nz)];
+      if (nd < 0 || nd >= curDist) continue;
+      // Subtle flank tie-breaker when left/right routes around wide cover have equal distance.
+      const flankBias = flankSign !== 0 ? flankSign * (dx * (tz - ez) - dz * (tx - ex) > 0 ? -3 : 3) : 0;
+      const score = nd * 100 + (d >= 4 ? 14 : 10) + flankBias;
+      if (score < bestScore) {
+        bestScore = score;
         bestX = nx;
         bestZ = nz;
       }
     }
+    if (bestX === cx && bestZ === cz) break;
+    cx = bestX;
+    cz = bestZ;
+    _rawPathX[count] = navToWorldX(cx);
+    _rawPathZ[count] = navToWorldZ(cz);
+    count += 1;
   }
-  output.set(navToWorld(bestX) - position.x, 0, navToWorld(bestZ) - position.z);
+  _rawPathX[count] = tx;
+  _rawPathZ[count] = tz;
+  count += 1;
+  return _stringPullIntoPath(count, clearance, outPath);
+}
+
+// Ultra-fast zero-alloc Weighted A* for chasing remote co-op players, tamed companions,
+// or navigating tamed companions smoothly around cover (~0.03ms per search).
+function buildSmoothedPathAStar(ex, ez, tx, tz, clearance, outPath = []) {
+  const start = nearestWalkableCell(worldToNavX(ex), worldToNavZ(ez));
+  const goal = nearestWalkableCell(worldToNavX(tx), worldToNavZ(tz));
+  if (!start || !goal) {
+    outPath.length = 0;
+    outPath.push({ x: tx, z: tz });
+    return outPath;
+  }
+  const startIdx = navIndex(start.x, start.z);
+  const goalIdx = navIndex(goal.x, goal.z);
+  if (startIdx === goalIdx) {
+    outPath.length = 0;
+    outPath.push({ x: tx, z: tz });
+    return outPath;
+  }
+
+  _astarRunId = (_astarRunId + 1) >>> 0;
+  if (_astarRunId === 0) {
+    _astarStamp.fill(0);
+    _astarRunId = 1;
+  }
+  const runId = _astarRunId;
+  _astarStamp[startIdx] = runId;
+  _astarG[startIdx] = 0;
+  _astarParent[startIdx] = -1;
+
+  let heapSize = 1;
+  const sdx = Math.abs(start.x - goal.x);
+  const sdz = Math.abs(start.z - goal.z);
+  _astarHeapCell[0] = startIdx;
+  _astarHeapF[0] = 10 * (sdx + sdz) - 6 * (sdx < sdz ? sdx : sdz);
+
+  let found = false;
+  let expanded = 0;
+  while (heapSize > 0 && expanded < 1600) {
+    const current = _astarHeapCell[0];
+    heapSize -= 1;
+    if (heapSize > 0) {
+      const lastCell = _astarHeapCell[heapSize];
+      const lastF = _astarHeapF[heapSize];
+      let idx = 0;
+      while (true) {
+        const left = (idx << 1) + 1;
+        if (left >= heapSize) break;
+        const right = left + 1;
+        const smallest = right < heapSize && _astarHeapF[right] < _astarHeapF[left] ? right : left;
+        if (_astarHeapF[smallest] >= lastF) break;
+        _astarHeapCell[idx] = _astarHeapCell[smallest];
+        _astarHeapF[idx] = _astarHeapF[smallest];
+        idx = smallest;
+      }
+      _astarHeapCell[idx] = lastCell;
+      _astarHeapF[idx] = lastF;
+    }
+    if (current === goalIdx) {
+      found = true;
+      break;
+    }
+    expanded += 1;
+    const curG = _astarG[current];
+    const cx = current % NAV_COLS;
+    const cz = (current - cx) / NAV_COLS;
+    for (let d = 0; d < 8; d += 1) {
+      const dx = _navStepDirs[d][0];
+      const dz = _navStepDirs[d][1];
+      const nx = cx + dx;
+      const nz = cz + dz;
+      if (nx < 0 || nz < 0 || nx >= NAV_COLS || nz >= NAV_ROWS) continue;
+      const nextIdx = navIndex(nx, nz);
+      if (!navWalkable[nextIdx]) continue;
+      if (d >= 4 && (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
+      const cl = navClearance[nextIdx];
+      const nextG = curG + (d < 4 ? 10 : 14) + (cl === 1 ? 4 : cl === 2 ? 1 : 0);
+      if (_astarStamp[nextIdx] !== runId || nextG < _astarG[nextIdx]) {
+        _astarStamp[nextIdx] = runId;
+        _astarG[nextIdx] = nextG;
+        _astarParent[nextIdx] = current;
+        const hdx = Math.abs(nx - goal.x);
+        const hdz = Math.abs(nz - goal.z);
+        const f = nextG + 10 * (hdx + hdz) - 6 * (hdx < hdz ? hdx : hdz);
+        let idx = heapSize++;
+        while (idx > 0) {
+          const parent = (idx - 1) >> 1;
+          if (_astarHeapF[parent] <= f) break;
+          _astarHeapCell[idx] = _astarHeapCell[parent];
+          _astarHeapF[idx] = _astarHeapF[parent];
+          idx = parent;
+        }
+        _astarHeapCell[idx] = nextIdx;
+        _astarHeapF[idx] = f;
+      }
+    }
+  }
+
+  if (!found) {
+    outPath.length = 0;
+    outPath.push({ x: tx, z: tz });
+    return outPath;
+  }
+
+  let revCount = 0;
+  let cur = goalIdx;
+  while (cur !== -1 && revCount < 250) {
+    _revCells[revCount++] = cur;
+    cur = _astarParent[cur];
+  }
+  let count = 0;
+  _rawPathX[count] = ex;
+  _rawPathZ[count] = ez;
+  count += 1;
+  // Skip _revCells[revCount - 1] (start cell) so entity never steps backwards to cell center.
+  for (let i = revCount - 2; i >= 0 && count < 253; i -= 1) {
+    const cell = _revCells[i];
+    const cx = cell % NAV_COLS;
+    const cz = (cell - cx) / NAV_COLS;
+    _rawPathX[count] = navToWorldX(cx);
+    _rawPathZ[count] = navToWorldZ(cz);
+    count += 1;
+  }
+  _rawPathX[count] = tx;
+  _rawPathZ[count] = tz;
+  count += 1;
+  return _stringPullIntoPath(count, clearance, outPath);
+}
+
+function getEnemyNavDirection(enemy, targetPos, isLocalPlayer, clearance, elapsed, output) {
+  const ex = enemy.group.position.x;
+  const ez = enemy.group.position.z;
+  const tx = targetPos.x;
+  const tz = targetPos.z;
+  const moveClearance = Math.min(0.45, Math.max(0.32, clearance));
+
+  // Fast direct-line shortcut whenever ground corridor is 100% unobstructed.
+  if (groundPathClear(ex, ez, tx, tz, moveClearance)) {
+    const dx = tx - ex;
+    const dz = tz - ez;
+    const len = Math.hypot(dx, dz);
+    return len > 1e-4 ? output.set(dx / len, 0, dz / len) : output.set(0, 0, 0);
+  }
+
+  if (!enemy.path) enemy.path = [];
+  if (isLocalPlayer) {
+    if (enemy.pathVersion !== navVersion || enemy.path.length === 0) {
+      const flankSign = enemy.seed > 0.5 ? 1 : -1;
+      buildSmoothedPathFromFlow(ex, ez, tx, tz, moveClearance, flankSign, enemy.path);
+      enemy.pathIndex = 0;
+      enemy.pathVersion = navVersion;
+      enemy.pathTargetKey = "local";
+    }
+  } else {
+    const goalShiftSq = enemy.pathGoalX != null
+      ? (tx - enemy.pathGoalX) * (tx - enemy.pathGoalX) + (tz - enemy.pathGoalZ) * (tz - enemy.pathGoalZ)
+      : 999;
+    if (
+      enemy.pathVersion === -1 ||
+      enemy.pathTargetKey !== "custom" ||
+      enemy.path.length === 0 ||
+      elapsed >= (enemy.pathRebuildAt || 0) ||
+      goalShiftSq > 1.44
+    ) {
+      buildSmoothedPathAStar(ex, ez, tx, tz, moveClearance, enemy.path);
+      enemy.pathIndex = 0;
+      enemy.pathVersion = navVersion;
+      enemy.pathTargetKey = "custom";
+      enemy.pathGoalX = tx;
+      enemy.pathGoalZ = tz;
+      enemy.pathRebuildAt = elapsed + 0.28 + (enemy.seed || 0) * 0.14;
+    }
+  }
+
+  // Advance past reached waypoints and cut corners early as soon as next waypoint opens up.
+  const path = enemy.path;
+  while (enemy.pathIndex < path.length - 1) {
+    const wp = path[enemy.pathIndex];
+    const dSq = (wp.x - ex) * (wp.x - ex) + (wp.z - ez) * (wp.z - ez);
+    if (dSq <= 0.36) {
+      enemy.pathIndex += 1;
+      continue;
+    }
+    const nextWp = path[enemy.pathIndex + 1];
+    if (groundPathClear(ex, ez, nextWp.x, nextWp.z, moveClearance)) {
+      enemy.pathIndex += 1;
+      continue;
+    }
+    break;
+  }
+
+  if (enemy.pathIndex < path.length) {
+    const wp = path[enemy.pathIndex];
+    const dx = wp.x - ex;
+    const dz = wp.z - ez;
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-4) return output.set(dx / len, 0, dz / len);
+  }
+  const dx = tx - ex;
+  const dz = tz - ez;
+  const len = Math.hypot(dx, dz);
+  return len > 1e-4 ? output.set(dx / len, 0, dz / len) : output.set(0, 0, 0);
+}
+
+function getFlowDirection(position, output) {
+  const cx = worldToNavX(position.x);
+  const cz = worldToNavZ(position.z);
+  let bestX = cx;
+  let bestZ = cz;
+  let bestDistance = navDistance[navIndex(cx, cz)];
+  for (let d = 0; d < 8; d += 1) {
+    const dx = _navStepDirs[d][0];
+    const dz = _navStepDirs[d][1];
+    const nx = cx + dx;
+    const nz = cz + dz;
+    if (nx < 0 || nz < 0 || nx >= NAV_COLS || nz >= NAV_ROWS) continue;
+    if (d >= 4 && (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
+    const distance = navDistance[navIndex(nx, nz)];
+    if (distance >= 0 && (bestDistance < 0 || distance < bestDistance)) {
+      bestDistance = distance;
+      bestX = nx;
+      bestZ = nz;
+    }
+  }
+  output.set(navToWorldX(bestX) - position.x, 0, navToWorldZ(bestZ) - position.z);
   if (output.lengthSq() < .01 || bestDistance < 0) {
     output.set(camera.position.x - position.x, 0, camera.position.z - position.z);
   }
   return output.normalize();
 }
 
-function buildWaypointPath(position) {
-  const start = nearestWalkableCell(worldToNav(position.x), worldToNav(position.z));
-  if (!start) return [];
-  const path = [];
-  let cx = start.x;
-  let cz = start.z;
-  let previousDx = 99;
-  let previousDz = 99;
-  for (let step = 0; step < NAV_SIZE * 2; step += 1) {
-    const currentDistance = navDistance[navIndex(cx, cz)];
-    if (currentDistance <= 0) break;
-    let bestX = cx;
-    let bestZ = cz;
-    let bestDistance = currentDistance;
-    for (let dz = -1; dz <= 1; dz += 1) {
-      for (let dx = -1; dx <= 1; dx += 1) {
-        if (dx === 0 && dz === 0) continue;
-        const nx = cx + dx;
-        const nz = cz + dz;
-        if (nx < 0 || nz < 0 || nx >= NAV_SIZE || nz >= NAV_SIZE) continue;
-        if (dx !== 0 && dz !== 0 &&
-            (!navWalkable[navIndex(cx + dx, cz)] || !navWalkable[navIndex(cx, cz + dz)])) continue;
-        const distance = navDistance[navIndex(nx, nz)];
-        if (distance >= 0 && distance < bestDistance) {
-          bestDistance = distance;
-          bestX = nx;
-          bestZ = nz;
-        }
-      }
-    }
-    if (bestX === cx && bestZ === cz) break;
-    const directionX = bestX - cx;
-    const directionZ = bestZ - cz;
-    if (directionX !== previousDx || directionZ !== previousDz || path.length === 0) {
-      path.push(new THREE.Vector3(navToWorld(bestX), 0, navToWorld(bestZ)));
-      previousDx = directionX;
-      previousDz = directionZ;
-    } else {
-      path[path.length - 1].set(navToWorld(bestX), 0, navToWorld(bestZ));
-    }
-    cx = bestX;
-    cz = bestZ;
-  }
-  return path;
-}
-
 function getWaypointDirection(enemy, output) {
-  if (enemy.pathVersion !== navVersion || !enemy.path) {
-    enemy.path = buildWaypointPath(enemy.group.position);
-    enemy.pathIndex = 0;
-    enemy.pathVersion = navVersion;
-  }
-  while (enemy.pathIndex < enemy.path.length) {
-    const waypoint = enemy.path[enemy.pathIndex];
-    const dx = waypoint.x - enemy.group.position.x;
-    const dz = waypoint.z - enemy.group.position.z;
-    if (dx * dx + dz * dz > .3) return output.set(dx, 0, dz).normalize();
-    enemy.pathIndex += 1;
-  }
-  return output.set(camera.position.x - enemy.group.position.x, 0, camera.position.z - enemy.group.position.z).normalize();
+  return getEnemyNavDirection(enemy, camera.position, true, .4, clock.elapsedTime, output);
 }
 
 buildNavigationGrid();
 rebuildFlowField();
+
+// ---------------------------------------------------------------------------
+// UNIT COLLISION + SEPARATION STEERING (Zero-Alloc, Wall-Safe, Mass-Weighted)
+// ---------------------------------------------------------------------------
+const PLAYER_BODY_MASS = 1.6;
+const _unitSepVec = { x: 0, z: 0 };
+const _activeColliders = new Int32Array(128);
+const _activeRadii = new Float32Array(128);
+const _activeInvMass = new Float32Array(128);
+let _playerMoveDirX = 0;
+let _playerMoveDirZ = 0;
+
+function getUnitBodyRadius(unit) {
+  return Math.min(.68, Math.max(.28, .34 * (unit?.type?.scale || 1)));
+}
+
+function getUnitBodyMass(unit) {
+  const s = unit?.type?.scale || 1;
+  // Volume-scaled mass (scale^3.2) with extra anchor weight for heavy/boss classes
+  // so small critters yield easily while giant bosses feel like solid armored mechs.
+  const base = Math.max(.45, Math.pow(s, 3.2));
+  return s >= 1.4 ? base * 2.2 : base;
+}
+
+function getUnitBodyHeight(unit) {
+  if (unit?.flying) return (unit.group?.position?.y || 1.15) + 1.05;
+  return Math.max(.58, 1.55 * (unit?.type?.scale || 1));
+}
+
+function isUnitPhysicallyActive(unit) {
+  return Boolean(unit && unit.alive && !unit.dying && !unit.capturable && !isScrapCrawlerUnderground(unit));
+}
+
+function _trySafeUnitShift(unit, dx, dz, radius) {
+  if (Math.abs(dx) < 1e-5 && Math.abs(dz) < 1e-5) return false;
+  const pos = unit.group.position;
+  const tryX = pos.x + dx;
+  const tryZ = pos.z + dz;
+  const full = _pushOutObstacles(tryX, tryZ, radius);
+  if (insidePlayableArea(full.x, full.z, radius)) {
+    const moved = Math.abs(full.x - pos.x) + Math.abs(full.z - pos.z) > 1e-5;
+    pos.x = full.x;
+    pos.z = full.z;
+    return moved;
+  }
+  let moved = false;
+  const sx = _pushOutObstacles(tryX, pos.z, radius);
+  if (insidePlayableArea(sx.x, sx.z, radius)) {
+    if (Math.abs(sx.x - pos.x) + Math.abs(sx.z - pos.z) > 1e-5) moved = true;
+    pos.x = sx.x;
+    pos.z = sx.z;
+  }
+  const sz = _pushOutObstacles(pos.x, tryZ, radius);
+  if (insidePlayableArea(sz.x, sz.z, radius)) {
+    if (Math.abs(sz.x - pos.x) + Math.abs(sz.z - pos.z) > 1e-5) moved = true;
+    pos.x = sz.x;
+    pos.z = sz.z;
+  }
+  return moved;
+}
+
+function _trySafePlayerShift(dx, dz) {
+  if (Math.abs(dx) < 1e-5 && Math.abs(dz) < 1e-5) return false;
+  const nx = camera.position.x + dx;
+  const nz = camera.position.z + dz;
+  if (!collides(nx, nz)) {
+    camera.position.x = nx;
+    camera.position.z = nz;
+    return true;
+  }
+  let moved = false;
+  if (!collides(nx, camera.position.z)) { camera.position.x = nx; moved = true; }
+  if (!collides(camera.position.x, nz)) { camera.position.z = nz; moved = true; }
+  return moved;
+}
+
+// Layer 1: Separation steering (pre-move) for both hostiles and tamed companions.
+// Gives units smooth personal space so squads spread out naturally around cover,
+// while tamed companions proactively step out of the player's walk corridor.
+function computeUnitSeparation(unit, myRadius, isTamed, elapsed, outVec) {
+  let sx = 0;
+  let sz = 0;
+  const ux = unit.group.position.x;
+  const uz = unit.group.position.z;
+
+  for (let i = 0; i < enemies.length; i += 1) {
+    const other = enemies[i];
+    if (other === unit || !isUnitPhysicallyActive(other)) continue;
+    const otherRadius = getUnitBodyRadius(other);
+    const sameTeam = Boolean(other.tamed) === isTamed;
+    const sepDist = (myRadius + otherRadius) * (sameTeam ? 1.55 : 1.12);
+    let dx = ux - other.group.position.x;
+    let dz = uz - other.group.position.z;
+    let dSq = dx * dx + dz * dz;
+    if (dSq >= sepDist * sepDist) continue;
+    if (dSq < 1e-6) {
+      const ang = ((unit.seed || 0.3) - (other.seed || 0.7)) * Math.PI * 2 + i * 1.1;
+      dx = Math.cos(ang) * 0.01;
+      dz = Math.sin(ang) * 0.01;
+      dSq = 1e-4;
+    }
+    const d = Math.sqrt(dSq);
+    const strength = sameTeam ? .72 : .42;
+    const w = (1 - d / sepDist) * strength;
+    sx += (dx / d) * w;
+    sz += (dz / d) * w;
+  }
+
+  // Active yielding: tamed companions politely sidestep out of the player's path so
+  // they never block bridges or doorways!
+  if (isTamed && elapsed >= (unit.tamedStunnedUntil || 0)) {
+    const yieldDist = myRadius + PLAYER.radius + .75;
+    const pdx = ux - camera.position.x;
+    const pdz = uz - camera.position.z;
+    const pdSq = pdx * pdx + pdz * pdz;
+    if (pdSq < yieldDist * yieldDist) {
+      const pd = Math.max(.01, Math.sqrt(pdSq));
+      const nx = pdx / pd;
+      const nz = pdz / pd;
+      const w = (1 - pd / yieldDist) * 1.15;
+      sx += nx * w;
+      sz += nz * w;
+      if (_playerMoveDirX !== 0 || _playerMoveDirZ !== 0) {
+        // Side-step perpendicular to player's travel vector so allies part cleanly.
+        const cross = _playerMoveDirX * nz - _playerMoveDirZ * nx;
+        const sideSign = cross >= 0 ? 1 : -1;
+        sx += (-_playerMoveDirZ * sideSign) * w * .95;
+        sz += (_playerMoveDirX * sideSign) * w * .95;
+      }
+    }
+    for (const avatar of remotePlayers.values()) {
+      if (!avatar?.group) continue;
+      const rdx = ux - avatar.group.position.x;
+      const rdz = uz - avatar.group.position.z;
+      const rdSq = rdx * rdx + rdz * rdz;
+      if (rdSq < yieldDist * yieldDist && rdSq > 1e-6) {
+        const rd = Math.sqrt(rdSq);
+        const w = (1 - rd / yieldDist) * .85;
+        sx += (rdx / rd) * w;
+        sz += (rdz / rd) * w;
+      }
+    }
+  }
+
+  const mag = Math.hypot(sx, sz);
+  if (mag > .95) {
+    const inv = .95 / mag;
+    sx *= inv;
+    sz *= inv;
+  }
+  outVec.x = sx;
+  outVec.z = sz;
+  return mag > 1e-4;
+}
+
+// Layer 2A: Strict Trap Player vs Hostiles (enemies hold solid ground — 0% shove from player
+// walking, so getting surrounded traps you until you shoot an opening or jump over short bots!),
+// plus soft active yielding for Tamed Companions and gentle soft slide for Co-op Teammates.
+function resolvePlayerUnitCollisions(delta, elapsed) {
+  if (noClipMode || gameOver || missionComplete) return;
+  const feetY = camera.position.y - PLAYER.eyeHeight;
+
+  // 2 relaxation passes for rigid hostiles so 360° surround rings lock cleanly with zero jitter.
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < enemies.length; i += 1) {
+      const unit = enemies[i];
+      if (unit.tamed || !isUnitPhysicallyActive(unit)) continue;
+      // Jump clearance: let player vault cleanly over short ground enemies (Glow Rat, Scrap Crawler).
+      const unitTopY = getUnitBodyHeight(unit);
+      if (feetY >= unitTopY - .14) continue;
+      if (unit.flying && feetY + PLAYER.eyeHeight < (unit.group.position.y - .45)) continue;
+
+      const uRadius = getUnitBodyRadius(unit);
+      const minDist = PLAYER.radius + uRadius;
+      let dx = camera.position.x - unit.group.position.x;
+      let dz = camera.position.z - unit.group.position.z;
+      let dSq = dx * dx + dz * dz;
+      if (dSq >= minDist * minDist) continue;
+      if (dSq < 1e-6) {
+        const ang = (unit.seed || .35) * Math.PI * 2;
+        dx = Math.cos(ang) * .01;
+        dz = Math.sin(ang) * .01;
+        dSq = 1e-4;
+      }
+      const d = Math.sqrt(dSq);
+      const nx = dx / d;
+      const nz = dz / d;
+      const overlap = minDist - d;
+
+      // Strict solid block: push player 100% out; never let player shove hostile backward.
+      const prevX = camera.position.x;
+      const prevZ = camera.position.z;
+      _trySafePlayerShift(nx * overlap, nz * overlap);
+
+      // Only push the enemy back on pass 2 if player is pinned against a wall / opposite enemies
+      // and still deeply clipped, preventing enemies from walking inside the player's camera!
+      if (pass === 1) {
+        const remDx = camera.position.x - unit.group.position.x;
+        const remDz = camera.position.z - unit.group.position.z;
+        const remDist = Math.hypot(remDx, remDz);
+        if (remDist < minDist - .015) {
+          const remOverlap = minDist - remDist;
+          const rnx = remDist > 1e-4 ? remDx / remDist : nx;
+          const rnz = remDist > 1e-4 ? remDz / remDist : nz;
+          _trySafeUnitShift(unit, -rnx * remOverlap, -rnz * remOverlap, uRadius);
+        }
+      } else if (Math.abs(camera.position.x - prevX) + Math.abs(camera.position.z - prevZ) < 1e-5) {
+        // Player pinned hard against a static map wall on pass 1 -> stop enemy cleanly at chest.
+        _trySafeUnitShift(unit, -nx * overlap, -nz * overlap, uRadius);
+      }
+    }
+  }
+
+  // Player vs Tamed Companions: soft active yielding (allies step sideways out of your path).
+  for (let i = 0; i < enemies.length; i += 1) {
+    const unit = enemies[i];
+    if (!unit.tamed || !isUnitPhysicallyActive(unit)) continue;
+    if (elapsed < (unit.tamedStunnedUntil || 0)) continue;
+    const unitTopY = getUnitBodyHeight(unit);
+    if (feetY >= unitTopY - .14) continue;
+    if (unit.flying && feetY + PLAYER.eyeHeight < (unit.group.position.y - .45)) continue;
+
+    const uRadius = getUnitBodyRadius(unit);
+    const minDist = PLAYER.radius + uRadius;
+    let dx = camera.position.x - unit.group.position.x;
+    let dz = camera.position.z - unit.group.position.z;
+    let dSq = dx * dx + dz * dz;
+    if (dSq >= minDist * minDist) continue;
+    if (dSq < 1e-6) {
+      const ang = (unit.seed || .35) * Math.PI * 2;
+      dx = Math.cos(ang) * .01;
+      dz = Math.sin(ang) * .01;
+      dSq = 1e-4;
+    }
+    const d = Math.sqrt(dSq);
+    const nx = dx / d;
+    const nz = dz / d;
+    const overlap = minDist - d;
+
+    let yx = -nx;
+    let yz = -nz;
+    if (_playerMoveDirX !== 0 || _playerMoveDirZ !== 0) {
+      const cross = _playerMoveDirX * (-nz) - _playerMoveDirZ * (-nx);
+      const sideSign = cross >= 0 ? 1 : -1;
+      yx = yx * .55 + (-_playerMoveDirZ * sideSign) * .85;
+      yz = yz * .55 + (_playerMoveDirX * sideSign) * .85;
+      const yLen = Math.hypot(yx, yz) || 1;
+      yx /= yLen;
+      yz /= yLen;
+    }
+    const yielded = _trySafeUnitShift(unit, yx * (overlap + .04), yz * (overlap + .04), uRadius);
+    if (!yielded) {
+      _trySafePlayerShift(nx * overlap * .35, nz * overlap * .35);
+    }
+  }
+
+  // Player vs Remote Co-op Teammates: gentle soft slide (prevents merging, never traps on bridges).
+  const mateMinDist = PLAYER.radius * 2.0;
+  const maxSoftStep = Math.max(.02, Math.min(.14, delta * 3.8));
+  for (const avatar of remotePlayers.values()) {
+    if (!avatar?.group) continue;
+    if (Math.abs((avatar.group.position.y || 0) - feetY) > 1.45) continue;
+    let dx = camera.position.x - avatar.group.position.x;
+    let dz = camera.position.z - avatar.group.position.z;
+    let dSq = dx * dx + dz * dz;
+    if (dSq >= mateMinDist * mateMinDist) continue;
+    if (dSq < 1e-6) { dx = .01; dz = 0; dSq = 1e-4; }
+    const d = Math.sqrt(dSq);
+    const push = Math.min((mateMinDist - d) * .55, maxSoftStep);
+    _trySafePlayerShift((dx / d) * push, (dz / d) * push);
+  }
+}
+
+// Layer 2B: Full physical pairwise unit-to-unit collision solver (2 relaxation passes)
+// covering Hostile<->Hostile, Tamed<->Tamed, Hostile<->Tamed, and Units<->Players.
+function resolveAllUnitCollisions(delta, elapsed) {
+  let count = 0;
+  for (let i = 0; i < enemies.length && count < _activeColliders.length; i += 1) {
+    const u = enemies[i];
+    if (!isUnitPhysicallyActive(u)) continue;
+    _activeColliders[count] = i;
+    _activeRadii[count] = getUnitBodyRadius(u);
+    _activeInvMass[count] = 1 / getUnitBodyMass(u);
+    count += 1;
+  }
+
+  for (let iter = 0; iter < 2; iter += 1) {
+    for (let a = 0; a < count; a += 1) {
+      const unitA = enemies[_activeColliders[a]];
+      const rA = _activeRadii[a];
+      const imA = _activeInvMass[a];
+      for (let b = a + 1; b < count; b += 1) {
+        const unitB = enemies[_activeColliders[b]];
+        const rB = _activeRadii[b];
+        const minDist = rA + rB;
+        let dx = unitB.group.position.x - unitA.group.position.x;
+        let dz = unitB.group.position.z - unitA.group.position.z;
+        let dSq = dx * dx + dz * dz;
+        if (dSq >= minDist * minDist) continue;
+        if (dSq < 1e-6) {
+          const ang = ((unitA.seed || .2) - (unitB.seed || .8)) * Math.PI * 2 + (a + b);
+          dx = Math.cos(ang) * .01;
+          dz = Math.sin(ang) * .01;
+          dSq = 1e-4;
+        }
+        const d = Math.sqrt(dSq);
+        const nx = dx / d;
+        const nz = dz / d;
+        const overlap = minDist - d;
+        const imB = _activeInvMass[b];
+        const totalInv = imA + imB;
+        const pushA = overlap * (imA / totalInv);
+        const pushB = overlap * (imB / totalInv);
+        const movedA = _trySafeUnitShift(unitA, -nx * pushA, -nz * pushA, rA);
+        const movedB = _trySafeUnitShift(unitB, nx * pushB, nz * pushB, rB);
+        if (!movedA && movedB) _trySafeUnitShift(unitB, nx * pushA, nz * pushA, rB);
+        else if (movedA && !movedB) _trySafeUnitShift(unitA, -nx * pushB, -nz * pushB, rA);
+      }
+    }
+  }
+
+  // Resolve hostiles/allies against local player so rushing enemies stop cleanly at player's chest.
+  resolvePlayerUnitCollisions(delta, elapsed);
+
+  // Resolve hostiles against remote co-op players (on host) so enemies never walk inside teammates.
+  if ((coop?.isHost?.() || window.__qaForceRemoteTarget) && remotePlayers.size > 0) {
+    for (const avatar of remotePlayers.values()) {
+      if (!avatar?.group) continue;
+      const ax = avatar.group.position.x;
+      const az = avatar.group.position.z;
+      for (let k = 0; k < count; k += 1) {
+        const unit = enemies[_activeColliders[k]];
+        const rU = _activeRadii[k];
+        const minDist = PLAYER.radius + rU;
+        let dx = unit.group.position.x - ax;
+        let dz = unit.group.position.z - az;
+        let dSq = dx * dx + dz * dz;
+        if (dSq >= minDist * minDist) continue;
+        if (dSq < 1e-6) { dx = .01; dz = 0; dSq = 1e-4; }
+        const d = Math.sqrt(dSq);
+        const overlap = minDist - d;
+        _trySafeUnitShift(unit, (dx / d) * overlap, (dz / d) * overlap, rU);
+      }
+    }
+  }
+}
 
 function pickSpawnPoint() {
   const candidates=spawnPoints.map((point,index)=>({point,index}));
@@ -6161,23 +7380,28 @@ function removeHostileTracking(enemy){
   if(enemy.hostileArrow){scene.remove(enemy.hostileArrow);enemy.hostileArrow.material.dispose();enemy.hostileArrow=null;}
 }
 
-function spawnEnemy(typeId, elite = false) {
+function spawnEnemy(typeId, elite = false, spawnOverride = null) {
   const type = ENEMY_TYPES[typeId];
   const model = buildEnemyModel(typeId, type, elite);
   const { group, bodyMaterial, parts, flying } = model;
-  const spawn = pickSpawnPoint();
+  const spawn = spawnOverride ? null : pickSpawnPoint();
   const size = type.scale * (elite ? 1.2 : 1);
   group.scale.setScalar(size);
-  group.position.set(spawn.x, flying ? 1.15 : 0, spawn.z);
+  if (spawnOverride) {
+    group.position.set(spawnOverride.x ?? 0, spawnOverride.y ?? (flying ? 1.15 : 0), spawnOverride.z ?? 0);
+    if (typeof spawnOverride.ry === "number") group.rotation.y = spawnOverride.ry;
+  } else {
+    group.position.set(spawn.x, flying ? 1.15 : 0, spawn.z);
+  }
   // Scrap Crawler Burrow pitches around its own local X axis. YXZ keeps that
   // pitch local after gameplay yaw; default XYZ made the side/rear dive first
   // whenever the crawler was facing away from the showroom's zero-yaw angle.
   if(typeId===1)group.rotation.order="YXZ";
   scene.add(group);
-  if(spawnGates[spawn.gateIndex])spawnGates[spawn.gateIndex].flash=1;
+  if(spawn && spawnGates[spawn.gateIndex])spawnGates[spawn.gateIndex].flash=1;
 
-  const healthScale = 1 + Math.floor((currentWave - 1) / 5) * .1;
-  const damageScale = 1 + Math.floor((currentWave - 1) / 10) * .08;
+  const healthScale = 1 + Math.floor((Math.max(1, currentWave) - 1) / 5) * .1;
+  const damageScale = 1 + Math.floor((Math.max(1, currentWave) - 1) / 10) * .08;
   const maxHealth = Math.round(type.health * healthScale * (elite ? 1.5 : 1));
   const enemy = {
     typeId, type, group, bodyMaterial, parts, flying, elite, maxHealth, health: maxHealth,
@@ -6191,7 +7415,7 @@ function spawnEnemy(typeId, elite = false) {
     nextIdleSound: clock.elapsedTime + (typeId === 1 ? .8 + Math.random() : 1.5 + Math.random() * 2.5),
     nextStepSound: clock.elapsedTime + (typeId === 1 ? .08 : Math.random() * .3),
     animationBaseY: 0, baseScale: group.scale.clone(), deathBaseY: group.position.y,
-    deathBaseRotationY: group.rotation.y, deathDuration: (typeId===1||typeId===2||typeId===3)?(getEnemyDefinition(typeId).animations.deathDuration||2.4):1.2,
+    deathBaseRotationY: group.rotation.y, deathDuration: (typeId>=1&&typeId<=5)?(getEnemyDefinition(typeId).animations.deathDuration||2.4):1.2,
   };
   applyEnemyGraphicsDetail(enemy);
   const nonRepairSurfaces=new Set([...parts.rings,...parts.glows,...parts.crawlerSmoke,...parts.crawlerSparks]);
@@ -7185,8 +8409,12 @@ function expireCapturableEnemies() {
   }
 }
 
+let coopHostilesRemaining = null;
 function updateEnemyCount() {
-  const nextText = String(countLivingHostiles() + spawnQueue.length);
+  const count = coop?.isClient() && typeof coopHostilesRemaining === "number"
+    ? coopHostilesRemaining
+    : countLivingHostiles() + spawnQueue.length;
+  const nextText = String(Math.max(0, count));
   if (nextText === _lastEnemyCountText) return;
   _lastEnemyCountText = nextText;
   enemyCountEl.textContent = nextText;
@@ -7262,20 +8490,37 @@ function acquireProjectileMesh(color) {
   return mesh;
 }
 
-function fireEnemyProjectile(enemy, homing = false) {
+function fireEnemyProjectile(enemy, homing = false, targetAvatar = null) {
   const color = enemy.type.style === "toxic" ? 0x76ff52 :
     enemy.type.style === "sniper" ? 0xff334f :
     enemy.type.style === "rocket" ? 0xff8b3d : enemy.type.color;
   const mesh = acquireProjectileMesh(color);
   const startY = enemy.flying ? enemy.group.position.y + .5 : Math.max(1, enemy.type.scale);
   mesh.position.set(enemy.group.position.x, startY, enemy.group.position.z);
+  const tgtPos = targetAvatar ? targetAvatar.group.position : camera.position;
+  const tgtY = targetAvatar ? tgtPos.y + PLAYER.eyeHeight * .72 : PLAYER.eyeHeight * .75;
   const direction = new THREE.Vector3(
-    camera.position.x - enemy.group.position.x,
-    PLAYER.eyeHeight * .75 - startY,
-    camera.position.z - enemy.group.position.z
+    tgtPos.x - enemy.group.position.x,
+    tgtY - startY,
+    tgtPos.z - enemy.group.position.z
   ).normalize();
   const speed = enemy.type.style === "sniper" ? 17 : enemy.type.style === "rocket" ? 5 : 8;
-  enemyProjectiles.push({ mesh, direction, speed, damage: enemy.damage, homing, life: 5 });
+  enemyProjectiles.push({ mesh, direction, speed, damage: enemy.damage, homing, life: 5, targetAvatar });
+  if (coop?.isHost()) {
+    coop.broadcast({
+      type: "enemy-projectile",
+      x: +mesh.position.x.toFixed(2),
+      y: +mesh.position.y.toFixed(2),
+      z: +mesh.position.z.toFixed(2),
+      dx: +direction.x.toFixed(3),
+      dy: +direction.y.toFixed(3),
+      dz: +direction.z.toFixed(3),
+      speed,
+      color,
+      homing: Boolean(homing),
+      targetId: targetAvatar ? targetAvatar.id : coop.state.localId,
+    });
+  }
 }
 
 const nanoCellGeometry=new THREE.DodecahedronGeometry(.28,0);
@@ -7317,8 +8562,16 @@ function updateNanoCells(delta,elapsed){
 }
 
 let _lastGodModeStatusAt = 0;
+let coopRespawnAt = 0;
+function anyCoopTeammateAlive() {
+  if (!coop?.isActive()) return false;
+  for (const avatar of remotePlayers.values()) {
+    if (avatar && avatar.alive !== false) return true;
+  }
+  return false;
+}
 function damagePlayer(amount, source = "enemy") {
-  if (gameOver || missionComplete) return;
+  if (gameOver || missionComplete || coopRespawnAt > performance.now()) return;
   if (godMode) {
     const now = performance.now();
     if (now - _lastGodModeStatusAt >= 250) {
@@ -7345,6 +8598,16 @@ function damagePlayer(amount, source = "enemy") {
   if (playerHealth <= 0){
     updateHealthHud();playerHealthHudDirty=false;
     resetPlayerDamageFeedback();
+    if (coop?.isActive() && anyCoopTeammateAlive()) {
+      coopRespawnAt = performance.now() + 6000;
+      firingHeld = false;
+      aimingHeld = false;
+      playPlayerDeathSound();
+      damageFlashEl.classList.remove("hit", "shield-hit");
+      damageFlashEl.classList.add("fatal-hit");
+      setStatusTextCached("SUIT DOWN // REBOOTING IN 6S");
+      return;
+    }
     finishGame(false);
   }
 }
@@ -7418,10 +8681,14 @@ function updateHealthHud() {
   nanoWarningState=nextWarningState;
 }
 
-function enemyHasLineOfSight(enemy, distance, elapsed, targetPosition = camera.position, forceRefresh = false) {
+function enemyHasLineOfSight(enemy, distance, elapsed, targetPosition = camera.position, forceRefresh = false, targetIsPlayerBody = false) {
   if (!forceRefresh && elapsed < (enemy.sightRefreshAt || 0)) return enemy.lineOfSight;
   const oy = enemy.group.position.y + (enemy.flying ? .55 : Math.max(.8, enemy.type.scale));
-  const ty = targetPosition === camera.position ? camera.position.y - .2 : Math.max(.65, targetPosition.y + .65);
+  const ty = targetPosition === camera.position
+    ? camera.position.y - .2
+    : targetIsPlayerBody
+      ? targetPosition.y + PLAYER.eyeHeight - .25
+      : Math.max(.65, targetPosition.y + .65);
   enemy.lineOfSight = !segmentBlockedByObstacles(
     enemy.group.position.x, oy, enemy.group.position.z,
     targetPosition.x, ty, targetPosition.z
@@ -7433,6 +8700,7 @@ function enemyHasLineOfSight(enemy, distance, elapsed, targetPosition = camera.p
 function updateEnemyAnimation(enemy, delta, elapsed, movementSpeed) {
   enemy.attackAnimation = THREE.MathUtils.damp(enemy.attackAnimation, 0, 4.5, delta);
   const movementAmount = THREE.MathUtils.clamp(movementSpeed / Math.max(.1, enemy.speed), 0, 1);
+  enemy._lastMoveAmt = movementAmount;
   if (movementAmount > .04) enemy.walkPhase += delta * enemy.speed * 4.2;
   const listenerDistance = enemy.group.position.distanceTo(camera.position);
   if (elapsed >= enemy.nextIdleSound && listenerDistance < 34 && elapsed>=nextAmbientEnemySoundAt) {
@@ -7507,6 +8775,18 @@ function createAbilityEffect(kind, position, options = {}) {
   }
   if (effect.hp > 0) abilityHitMeshes.push(mesh);
   abilityEffects.push(effect);
+  if (coop?.isHost() && !options.fromNetwork && position) {
+    coop.broadcast({
+      type: "ability-fx",
+      kind,
+      x: +position.x.toFixed(2),
+      y: +(position.y || 0).toFixed(2),
+      z: +position.z.toFixed(2),
+      color: options.color ?? null,
+      radius: options.radius ?? 2.2,
+      life: options.life ?? 0.65,
+    });
+  }
   return effect;
 }
 
@@ -7551,6 +8831,12 @@ function combatTargetDistance(target, position) {
 
 function damageCombatTarget(target, amount, source, attacker = null) {
   if(!target){damagePlayer(amount,source);return;}
+  if(target.isRemotePlayer){
+    if(coop?.isHost?.()){
+      coop.broadcast({ type: "player-damage", targetId: target.id, amount: Math.max(1, Math.round(amount)), source: String(source || "Hostile") });
+    }
+    return;
+  }
   if(target.tamed)damageTamedEnemy(target,amount,source);
   else if(target.alive){
     if(attacker?.tamed){target.aggroTarget=attacker;target.aggroUntil=clock.elapsedTime+6;}
@@ -7560,6 +8846,7 @@ function damageCombatTarget(target, amount, source, attacker = null) {
 
 function pushCombatTargetFrom(target, position, strength) {
   if(!target){pushPlayerFrom(position,strength);return;}
+  if(target.isRemotePlayer)return;
   const targetPosition=target.group.position;
   let dx=targetPosition.x-position.x,dz=targetPosition.z-position.z;
   const length=Math.max(.01,Math.hypot(dx,dz));dx/=length;dz/=length;
@@ -7850,12 +9137,12 @@ function findSafeCrawlerEmergence(enemy,target){
       return {position:new THREE.Vector3(x,-.78,z),yaw};
     }
   }
-  const targetCellX=worldToNav(targetPosition.x),targetCellZ=worldToNav(targetPosition.z);
-  for(let cellRadius=0;cellRadius<12;cellRadius+=1){
+  const targetCellX=worldToNavX(targetPosition.x),targetCellZ=worldToNavZ(targetPosition.z);
+  for(let cellRadius=0;cellRadius<16;cellRadius+=1){
     for(let cellZ=targetCellZ-cellRadius;cellZ<=targetCellZ+cellRadius;cellZ+=1){
       for(let cellX=targetCellX-cellRadius;cellX<=targetCellX+cellRadius;cellX+=1){
-        if(cellX<0||cellZ<0||cellX>=NAV_SIZE||cellZ>=NAV_SIZE||Math.max(Math.abs(cellX-targetCellX),Math.abs(cellZ-targetCellZ))!==cellRadius)continue;
-        const x=navToWorld(cellX),z=navToWorld(cellZ),yaw=Math.atan2(targetPosition.x-x,targetPosition.z-z);
+        if(cellX<0||cellZ<0||cellX>=NAV_COLS||cellZ>=NAV_ROWS||Math.max(Math.abs(cellX-targetCellX),Math.abs(cellZ-targetCellZ))!==cellRadius)continue;
+        const x=navToWorldX(cellX),z=navToWorldZ(cellZ),yaw=Math.atan2(targetPosition.x-x,targetPosition.z-z);
         const openingX=x+Math.sin(yaw)*openingDistance,openingZ=z+Math.cos(yaw)*openingDistance;
         if(!navWalkable[navIndex(cellX,cellZ)]||enemyCollides(x,z,bodyRadius)||enemyCollides(openingX,openingZ,.24))continue;
         return {position:new THREE.Vector3(x,-.78,z),yaw};
@@ -8306,25 +9593,58 @@ function companionTransitTarget(position,target){
 }
 
 function moveCompanionToward(enemy, target, delta, stopDistance) {
-  const travelTarget=companionTransitTarget(enemy.group.position,target);
-  const crossing=travelTarget!==target;
-  const dx=travelTarget.x-enemy.group.position.x,dz=travelTarget.z-enemy.group.position.z;
-  const distance=Math.max(.01,Math.hypot(dx,dz));
-  const elapsed=clock.elapsedTime;
-  const movementLocked=elapsed<(enemy.stunnedUntil||0)||elapsed<(enemy.rootedUntil||0);
-  const abilitySpeed=movementLocked?0:elapsed<(enemy.chargeUntil||0)?2.5:elapsed<(enemy.speedBoostUntil||0)?1.45:1;
-  const desiredSpeed=distance>(crossing ? .2 : stopDistance)?enemy.speed*1.08*abilitySpeed:0;
-  enemy.steering.x=THREE.MathUtils.damp(enemy.steering.x,dx/distance*desiredSpeed,6,delta);
-  enemy.steering.z=THREE.MathUtils.damp(enemy.steering.z,dz/distance*desiredSpeed,6,delta);
-  const radius=.32*enemy.type.scale;
-  const nx=enemy.group.position.x+enemy.steering.x*delta;
-  const nz=enemy.group.position.z+enemy.steering.z*delta;
-  if(!enemyCollides(nx,enemy.group.position.z,radius))enemy.group.position.x=nx;else enemy.steering.x=0;
-  if(!enemyCollides(enemy.group.position.x,nz,radius))enemy.group.position.z=nz;else enemy.steering.z=0;
-  const yaw=Math.atan2(dx/distance,dz/distance);
-  const difference=Math.atan2(Math.sin(yaw-enemy.group.rotation.y),Math.cos(yaw-enemy.group.rotation.y));
-  enemy.group.rotation.y+=difference*Math.min(1,delta*10);
-  return Math.hypot(enemy.steering.x,enemy.steering.z);
+  const dxRaw = target.x - enemy.group.position.x;
+  const dzRaw = target.z - enemy.group.position.z;
+  const directDist = Math.max(.01, Math.hypot(dxRaw, dzRaw));
+  const elapsed = clock.elapsedTime;
+  const movementLocked = elapsed < (enemy.stunnedUntil || 0) || elapsed < (enemy.rootedUntil || 0);
+  const abilitySpeed = movementLocked ? 0 : elapsed < (enemy.chargeUntil || 0) ? 2.5 : elapsed < (enemy.speedBoostUntil || 0) ? 1.45 : 1;
+  const radius = getUnitBodyRadius(enemy);
+  const isLocal = target === camera.position;
+  const desiredSpeed = directDist > stopDistance ? enemy.speed * 1.12 * abilitySpeed : 0;
+  const hasSep = !movementLocked && computeUnitSeparation(enemy, radius, true, elapsed, _unitSepVec);
+  let steerX = 0;
+  let steerZ = 0;
+  if (desiredSpeed > 0) {
+    getEnemyNavDirection(enemy, target, isLocal, radius, elapsed, navDirection);
+    if (hasSep) {
+      navDirection.x += _unitSepVec.x;
+      navDirection.z += _unitSepVec.z;
+      const nLen = Math.hypot(navDirection.x, navDirection.z);
+      if (nLen > 1e-4) { navDirection.x /= nLen; navDirection.z /= nLen; }
+    }
+    steerX = navDirection.x * desiredSpeed;
+    steerZ = navDirection.z * desiredSpeed;
+  } else if (hasSep) {
+    // Even when standing guard, actively yield and step aside for player / squadmates.
+    const yieldSpeed = enemy.speed * .85 * abilitySpeed;
+    steerX = _unitSepVec.x * yieldSpeed;
+    steerZ = _unitSepVec.z * yieldSpeed;
+  }
+  enemy.steering.x = THREE.MathUtils.damp(enemy.steering.x, steerX, 7.5, delta);
+  enemy.steering.z = THREE.MathUtils.damp(enemy.steering.z, steerZ, 7.5, delta);
+  const prevX = enemy.group.position.x;
+  const prevZ = enemy.group.position.z;
+  moveEnemyWithSlide(enemy.group.position, enemy.steering.x, enemy.steering.z, radius, delta);
+  const movedX = enemy.group.position.x - prevX;
+  const movedZ = enemy.group.position.z - prevZ;
+  const movedSpeed = Math.hypot(movedX, movedZ) / Math.max(delta, .001);
+  if (desiredSpeed > 0 && movedSpeed < enemy.speed * .15) {
+    enemy.stuckTimer = (enemy.stuckTimer || 0) + delta;
+    if (enemy.stuckTimer > .35) {
+      enemy.stuckTimer = 0;
+      enemy.pathVersion = -1;
+      enemy.pathRebuildAt = 0;
+    }
+  } else {
+    enemy.stuckTimer = Math.max(0, (enemy.stuckTimer || 0) - delta * 2);
+  }
+  const faceX = movedSpeed > .35 ? movedX : dxRaw;
+  const faceZ = movedSpeed > .35 ? movedZ : dzRaw;
+  const yaw = Math.atan2(faceX, faceZ);
+  const difference = Math.atan2(Math.sin(yaw - enemy.group.rotation.y), Math.cos(yaw - enemy.group.rotation.y));
+  enemy.group.rotation.y += difference * Math.min(1, delta * 10);
+  return movedSpeed;
 }
 
 function updateTamedEnemy(enemy, delta, elapsed) {
@@ -8441,12 +9761,14 @@ function updateEnemies(delta, elapsed) {
   for(const unit of enemies)if(unit.alive&&!unit.tamed&&!unit.dying&&!unit.capturable)hostileCrowdCount+=1;
   navRefresh -= delta;
   if (navRefresh <= 0) {
-    const playerCellIndex = navIndex(worldToNav(camera.position.x), worldToNav(camera.position.z));
+    const playerCellIndex = navIndex(worldToNavX(camera.position.x), worldToNavZ(camera.position.z));
     if (playerCellIndex !== navTargetIndex) rebuildFlowField();
-    navRefresh = GRAPHICS_PRESETS[activeGraphicsPreset].navInterval;
+    navRefresh = Math.min(0.22, GRAPHICS_PRESETS[activeGraphicsPreset].navInterval);
   }
   const deadToRemove = [];
-  for (const enemy of enemies) {
+  const canTargetRemotes = Boolean((coop?.isHost?.() || window.__qaForceRemoteTarget) && remotePlayers.size > 0);
+  for (let ei = 0; ei < enemies.length; ei += 1) {
+    const enemy = enemies[ei];
     if (gameOver || missionComplete) break;
     if (enemy.dying) {
       hideHostileTracking(enemy);
@@ -8459,15 +9781,29 @@ function updateEnemies(delta, elapsed) {
     updateHostileTracking(enemy,elapsed);
     if (enemy.typeId === 1 && updateScrapCrawlerBurrow(enemy, delta, elapsed)) continue;
     const playerDistance = playerDistanceTo(enemy.group.position);
-    // Hostiles choose the physically closest valid target. A companion that
-    // damaged this enemy can gain aggro feedback, but never distance priority.
-    let companionTarget=null,companionDistance=playerDistance;
+    // Omniscient pursuit: always lock onto the physically closest valid target among
+    // local player, tamed companions ("timid"), and remote co-op players.
+    let activeTarget = null;
+    let bestDistance = playerDistance;
     for(const ally of tamedEnemies){
       if(!ally.alive||elapsed<(ally.tamedStunnedUntil||0)||isScrapCrawlerUnderground(ally))continue;
       const candidateDistance=combatTargetDistance(ally,enemy.group.position);
-      if(candidateDistance<companionDistance){companionTarget=ally;companionDistance=candidateDistance;}
+      if(candidateDistance<bestDistance){activeTarget=ally;bestDistance=candidateDistance;}
     }
-    const targetPosition=companionTarget?companionTarget.group.position:camera.position;
+    if (canTargetRemotes) {
+      for (const avatar of remotePlayers.values()) {
+        if (!avatar?.group || avatar.alive === false) continue;
+        const candidateDistance = Math.hypot(
+          avatar.group.position.x - enemy.group.position.x,
+          avatar.group.position.z - enemy.group.position.z
+        );
+        if (candidateDistance < bestDistance) { activeTarget = avatar; bestDistance = candidateDistance; }
+      }
+    }
+    const isCompanionTarget = Boolean(activeTarget?.tamed);
+    const isRemoteTarget = Boolean(activeTarget?.isRemotePlayer);
+    const isLocalPlayerTarget = !activeTarget;
+    const targetPosition = activeTarget ? activeTarget.group.position : camera.position;
     const dx = targetPosition.x - enemy.group.position.x;
     const dz = targetPosition.z - enemy.group.position.z;
     const distance = Math.max(.001, Math.hypot(dx, dz));
@@ -8486,7 +9822,7 @@ function updateEnemies(delta, elapsed) {
         _enemyShotStart.copy(enemy.group.position);_enemyShotStart.y+=Math.max(.6,enemy.type.scale);
         _enemyShotEnd.copy(enemy.abilityTarget.group.position);_enemyShotEnd.y+=Math.max(.6,enemy.abilityTarget.type.scale);
         createTracer(_enemyShotStart,_enemyShotEnd);damageTamedEnemy(enemy.abilityTarget,enemy.damage,enemy.type.name);
-      }else fireEnemyProjectile(enemy,false);
+      }else fireEnemyProjectile(enemy,false,enemy.abilityTarget?.isRemotePlayer ? enemy.abilityTarget : null);
       enemy.attackAnimation = 1;
       enemy.burstShots -= 1;
       enemy.burstAt = elapsed + (enemy.typeId === 15 ? .14 : .25);
@@ -8496,60 +9832,112 @@ function updateEnemies(delta, elapsed) {
         enemy.crashAfterBurst = false;
       }
     }
-    if (elapsed >= enemy.abilityAt) activateSignatureAbility(enemy,elapsed,companionTarget?distance:playerDistance,companionTarget);
+    if (elapsed >= enemy.abilityAt) activateSignatureAbility(enemy,elapsed,distance,activeTarget);
     if (enemy.typeId === 1 && enemy.burrowState) {
       updateScrapCrawlerBurrow(enemy, delta, elapsed);
       continue;
     }
 
     const ranged = enemy.type.range > 5;
-    const hasSight = enemyHasLineOfSight(enemy, distance, elapsed, targetPosition);
+    const hasSight = enemyHasLineOfSight(enemy, distance, elapsed, targetPosition, false, isRemoteTarget);
     let moveSign = distance > enemy.type.range * (ranged ? .76 : .92) ? 1 : 0;
     if (ranged && !hasSight) moveSign = 1;
-    if (moveSign > 0 && (hasSight || companionTarget)) navDirection.set(dirX, 0, dirZ);
-    else if (moveSign > 0) getWaypointDirection(enemy, navDirection);
-    else navDirection.set(0, 0, 0);
-    const movementLocked=elapsed<(enemy.stunnedUntil||0)||elapsed<(enemy.rootedUntil||0);
+
+    const radius = getUnitBodyRadius(enemy);
+    const movementLocked = elapsed < (enemy.stunnedUntil || 0) || elapsed < (enemy.rootedUntil || 0);
     const abilitySpeed = movementLocked ? 0 : elapsed < (enemy.chargeUntil || 0) ? 2.5 : elapsed < (enemy.speedBoostUntil || 0) ? 1.45 : 1;
-    const stepX = navDirection.x * enemy.speed * abilitySpeed * moveSign;
-    const stepZ = navDirection.z * enemy.speed * abilitySpeed * moveSign;
-    enemy.steering.x = THREE.MathUtils.damp(enemy.steering.x, stepX, 5, delta);
-    enemy.steering.z = THREE.MathUtils.damp(enemy.steering.z, stepZ, 5, delta);
-    const radius = .36 * enemy.type.scale;
+    let stepX = 0;
+    let stepZ = 0;
+    if (moveSign > 0) {
+      // Always use true 2D ground-clearance + string-pulled Dijkstra/A* navigation so
+      // waist-high cover, Beach rocks/huts, bridges, companions & co-op players never trap AI.
+      getEnemyNavDirection(enemy, targetPosition, isLocalPlayerTarget, radius, elapsed, navDirection);
+
+      // Layer 1: Unified unit separation steering so squads fan out into a surround arc.
+      if (!movementLocked && computeUnitSeparation(enemy, radius, false, elapsed, _unitSepVec)) {
+        navDirection.x += _unitSepVec.x;
+        navDirection.z += _unitSepVec.z;
+        const nLen = Math.hypot(navDirection.x, navDirection.z);
+        if (nLen > 1e-4) { navDirection.x /= nLen; navDirection.z /= nLen; }
+      }
+      stepX = navDirection.x * enemy.speed * abilitySpeed;
+      stepZ = navDirection.z * enemy.speed * abilitySpeed;
+    } else {
+      navDirection.set(0, 0, 0);
+      // Even when holding firing range, gently separate from stacked squadmates.
+      if (!movementLocked && computeUnitSeparation(enemy, radius, false, elapsed, _unitSepVec)) {
+        const sepSpeed = enemy.speed * .55 * abilitySpeed;
+        stepX = _unitSepVec.x * sepSpeed;
+        stepZ = _unitSepVec.z * sepSpeed;
+      }
+    }
+
+    enemy.steering.x = THREE.MathUtils.damp(enemy.steering.x, stepX, 7.5, delta);
+    enemy.steering.z = THREE.MathUtils.damp(enemy.steering.z, stepZ, 7.5, delta);
+
     const previousX = enemy.group.position.x;
     const previousZ = enemy.group.position.z;
-    const nextX = previousX + enemy.steering.x * delta;
-    if (!enemyCollides(nextX, enemy.group.position.z, radius)) enemy.group.position.x = nextX;
-    else { enemy.steering.x = 0; enemy.pathVersion = -1; }
-    const nextZ = previousZ + enemy.steering.z * delta;
-    if (!enemyCollides(enemy.group.position.x, nextZ, radius)) enemy.group.position.z = nextZ;
-    else { enemy.steering.z = 0; enemy.pathVersion = -1; }
+    const hitObstacle = moveEnemyWithSlide(enemy.group.position, enemy.steering.x, enemy.steering.z, radius, delta);
 
     const movedX = enemy.group.position.x - previousX;
     const movedZ = enemy.group.position.z - previousZ;
-    const movementSpeed = Math.hypot(movedX, movedZ) / Math.max(delta, .001);
-    const targetYaw = Math.atan2(dirX, dirZ);
+    const movedDist = Math.hypot(movedX, movedZ);
+    const movementSpeed = movedDist / Math.max(delta, .001);
+
+    // Anti-stuck recovery: if obstructed while attempting to move, immediately rebuild path
+    // and slide cleanly perpendicular off the blocking surface.
+    if (moveSign > 0 && !movementLocked && abilitySpeed > 0 && movedDist < enemy.speed * .14 * delta) {
+      enemy.stuckTimer = (enemy.stuckTimer || 0) + delta;
+      if (enemy.stuckTimer > .32) {
+        enemy.stuckTimer = 0;
+        enemy.pathVersion = -1;
+        enemy.pathRebuildAt = 0;
+        if (hitObstacle && (_slideTmp.nx !== 0 || _slideTmp.nz !== 0)) {
+          const sign = enemy.seed > .5 ? 1 : -1;
+          const tanX = -_slideTmp.nz * sign;
+          const tanZ = _slideTmp.nx * sign;
+          enemy.steering.x = (tanX * .8 + _slideTmp.nx * .25) * enemy.speed;
+          enemy.steering.z = (tanZ * .8 + _slideTmp.nz * .25) * enemy.speed;
+          moveEnemyWithSlide(enemy.group.position, enemy.steering.x, enemy.steering.z, radius, Math.min(delta, .05));
+        }
+      }
+    } else {
+      enemy.stuckTimer = Math.max(0, (enemy.stuckTimer || 0) - delta * 2.5);
+    }
+
+    // Natural facing: face travel velocity while flanking around cover (no moonwalking through
+    // walls!), then smoothly snap aim onto the target as soon as line-of-sight opens or close up.
+    const aimAtTarget = (hasSight && (distance <= enemy.type.range * 1.15 || moveSign === 0)) || distance < 3.0;
+    const targetYaw = aimAtTarget
+      ? Math.atan2(dirX, dirZ)
+      : movementSpeed > .35
+        ? Math.atan2(movedX, movedZ)
+        : (navDirection.x !== 0 || navDirection.z !== 0)
+          ? Math.atan2(navDirection.x, navDirection.z)
+          : Math.atan2(dirX, dirZ);
     const yawDifference = Math.atan2(Math.sin(targetYaw - enemy.group.rotation.y), Math.cos(targetYaw - enemy.group.rotation.y));
-    enemy.group.rotation.y += yawDifference * Math.min(1, delta * (style === "assassin" ? 14 : 9));
+    enemy.group.rotation.y += yawDifference * Math.min(1, delta * (style === "assassin" ? 14 : 10));
+
     if (distance <= enemy.type.range && hasSight && elapsed >= enemy.nextAttack && !(enemy.burstShots > 0)) {
       enemy.attackAnimation = 1;
       playEnemySound(enemy, "attack");
       if (ranged) {
-        if(companionTarget){
+        if(isCompanionTarget){
           _enemyShotStart.copy(enemy.group.position);_enemyShotStart.y+=Math.max(.6,enemy.type.scale);
-          _enemyShotEnd.copy(companionTarget.group.position);_enemyShotEnd.y+=Math.max(.6,companionTarget.type.scale);
-          createTracer(_enemyShotStart,_enemyShotEnd); damageTamedEnemy(companionTarget,enemy.damage,enemy.type.name);
-        }else fireEnemyProjectile(enemy, style === "homing" || style === "boss");
+          _enemyShotEnd.copy(activeTarget.group.position);_enemyShotEnd.y+=Math.max(.6,activeTarget.type.scale);
+          createTracer(_enemyShotStart,_enemyShotEnd); damageTamedEnemy(activeTarget,enemy.damage,enemy.type.name);
+        }else fireEnemyProjectile(enemy, style === "homing" || style === "boss", isRemoteTarget ? activeTarget : null);
         if (style === "burst" || style === "heavy") enemy.nextAttack = elapsed + enemy.type.cooldown * .62;
         else enemy.nextAttack = elapsed + enemy.type.cooldown;
       } else {
-        if(companionTarget)damageTamedEnemy(companionTarget,enemy.damage,enemy.type.name);
+        if(isCompanionTarget)damageTamedEnemy(activeTarget,enemy.damage,enemy.type.name);
+        else if(isRemoteTarget)damageCombatTarget(activeTarget,enemy.damage,enemy.type.name,enemy);
         else damagePlayer(enemy.damage, enemy.type.name);
-        if (!companionTarget && style === "leaper") {
+        if (isLocalPlayerTarget && style === "leaper") {
           slowedUntil = performance.now() + 1600;
           setStatusTextCached("Shock field - movement slowed");
         }
-        if (!companionTarget && style === "flame") {
+        if (isLocalPlayerTarget && style === "flame") {
           window.setTimeout(() => damagePlayer(3, "Burn"), 350);
           window.setTimeout(() => damagePlayer(3, "Burn"), 700);
         }
@@ -8562,6 +9950,9 @@ function updateEnemies(delta, elapsed) {
     }
     updateEnemyAnimation(enemy, delta, elapsed, movementSpeed);
   }
+  // Layer 2: Physical pairwise unit-to-unit & unit-to-player collision solver.
+  resolveAllUnitCollisions(delta, elapsed);
+
   deadToRemove.forEach((enemy) => {
     scene.remove(enemy.group);
     const index = enemies.indexOf(enemy);
@@ -8601,8 +9992,15 @@ function updateProjectiles(delta) {
   for (let i = enemyProjectiles.length - 1; i >= 0; i -= 1) {
     const projectile = enemyProjectiles[i];
     projectile.life -= delta;
-    if (projectile.homing) {
-      _projDesired.set(camera.position.x, PLAYER.eyeHeight * .75, camera.position.z)
+    const tgtAvatar = projectile.targetAvatar && remotePlayers.has(projectile.targetAvatar.id)
+      ? projectile.targetAvatar
+      : (projectile.targetId && remotePlayers.has(projectile.targetId) ? remotePlayers.get(projectile.targetId) : null);
+    const homeLocal = projectile.homing && (!projectile.targetId || projectile.targetId === coop?.state?.localId);
+    if (projectile.homing && (tgtAvatar || homeLocal)) {
+      const tx = tgtAvatar ? tgtAvatar.group.position.x : camera.position.x;
+      const ty = tgtAvatar ? tgtAvatar.group.position.y + PLAYER.eyeHeight * .72 : PLAYER.eyeHeight * .75;
+      const tz = tgtAvatar ? tgtAvatar.group.position.z : camera.position.z;
+      _projDesired.set(tx, ty, tz)
         .sub(projectile.mesh.position).normalize();
       projectile.direction.lerp(_projDesired, Math.min(1, delta * 1.2)).normalize();
     }
@@ -8610,8 +10008,20 @@ function updateProjectiles(delta) {
     const dx = projectile.mesh.position.x - camera.position.x;
     const dy = projectile.mesh.position.y - camera.position.y;
     const dz = projectile.mesh.position.z - camera.position.z;
-    if (dx * dx + dy * dy + dz * dz < .5) {
-      damagePlayer(projectile.damage, "Projectile");
+    let hitRemote = false;
+    if (tgtAvatar) {
+      const rdx = projectile.mesh.position.x - tgtAvatar.group.position.x;
+      const rdy = projectile.mesh.position.y - (tgtAvatar.group.position.y + 1.1);
+      const rdz = projectile.mesh.position.z - tgtAvatar.group.position.z;
+      if (rdx * rdx + rdy * rdy + rdz * rdz < .65) {
+        if (!projectile.isVisualOnly) damageCombatTarget(tgtAvatar, projectile.damage, "Projectile");
+        hitRemote = true;
+      }
+    }
+    if (hitRemote) {
+      removeProjectile(i);
+    } else if (dx * dx + dy * dy + dz * dz < .5) {
+      if (!projectile.isVisualOnly) damagePlayer(projectile.damage, "Projectile");
       removeProjectile(i);
     } else if (projectile.life <= 0 || enemyCollides(projectile.mesh.position.x, projectile.mesh.position.z, .08)) {
       removeProjectile(i);
@@ -8622,13 +10032,16 @@ function updateProjectiles(delta) {
 function damageEnemy(enemy, amount, hitPart,playerShot=false) {
   if (!enemy?.alive||isScrapCrawlerUnderground(enemy)) return;
   if (coop?.isClient() && playerShot && enemy.netId) {
-    // Forward hit to the Host so every player damages the same enemy.
+    // Forward hit reliably to the Host and show responsive local hit feedback.
+    const estDmg = hitPart === "head" ? amount * 2 : (enemy.type.style === "shield" ? amount * .35 : amount);
+    enemy.health = Math.max(0, enemy.health - estDmg);
     enemy.bodyMaterial.emissiveIntensity = 1.4;
     window.setTimeout(() => { if (enemy.alive) enemy.bodyMaterial.emissiveIntensity = .12; }, 70);
     if (!enemy.hurtSoundAt || performance.now() > enemy.hurtSoundAt) {
       playEnemySound(enemy, "hurt");
       enemy.hurtSoundAt = performance.now() + 120;
     }
+    setStatusTextCached(`${enemy.type.name} ${Math.max(0, Math.ceil(enemy.health))}/${enemy.maxHealth}`);
     coop.broadcast({ type: "enemy-hit", netId: enemy.netId, damage: amount, hitPart: hitPart || "body" });
     return;
   }
@@ -8661,7 +10074,7 @@ function disposeEnemyResources(enemy) {
   const disposedMaterials = new Set();
   enemy.group.traverse((child) => {
     if (!child.isMesh) return;
-    if (child.geometry && !child.userData.hostileTrackingShell && !sharedGeometries.has(child.geometry)) child.geometry.dispose();
+    if (child.geometry && !child.userData.hostileTrackingShell && !child.geometry.userData?.sharedEnemyGeo && !sharedGeometries.has(child.geometry)) child.geometry.dispose();
     const materials = Array.isArray(child.material) ? child.material : [child.material];
     materials.forEach((entry) => {
       if (entry && !disposedMaterials.has(entry)) {
@@ -8709,6 +10122,7 @@ function killEnemy(enemy, isHeadshot = false) {
       netId: enemy.netId,
       typeId: enemy.typeId,
       elite: Boolean(enemy.elite),
+      explosive: Boolean(enemy.typeId === 3 || enemy.explodesOnDeath),
       points: earnedPoints,
       cash: killCash,
     });
@@ -8758,27 +10172,40 @@ function completeWave() {
   if (currentWave >= MAX_WAVES) {
     nextWaveAt=performance.now()+30000;
     statusEl.textContent=`Final wave cleared (+$${waveBonus.toLocaleString()}) - 30 seconds to recover and process a robot`;
+    if (coop?.isHost()) {
+      coop.broadcast({ type: "wave-clear", wave: currentWave, bonus: waveBonus, restore: true, nextDelayMs: 30000, finalWave: true });
+      publishHostRoom();
+    }
     clearTimeout(nextWaveTimer);
     nextWaveTimer=window.setTimeout(()=>finishGame(true),30000);
     return;
   }
+  const restoreVitals = currentWave % 5 === 0;
   let reward = `Wave cleared (+$${waveBonus.toLocaleString()})`;
-  if (currentWave % 5 === 0) {
+  if (restoreVitals) {
     playerHealth = Math.min(PLAYER.maxHealth, playerHealth + 30);
     ammo = MAGAZINE_CAPACITY;
     ammoEl.textContent = String(MAGAZINE_CAPACITY);
     updateHealthHud();
     reward = `Wave cleared (+$${waveBonus.toLocaleString()}) - health and ammo restored`;
   }
-  statusEl.textContent = `${reward}. Next wave in 6 seconds`;
+  statusEl.textContent = `${reward}. Next wave in 10 seconds`;
   tone(440, .15, .08, "sine");
   tone(660, .22, .06, "sine", sfxBus, .12);
+  if (coop?.isHost()) {
+    coop.broadcast({ type: "wave-clear", wave: currentWave, bonus: waveBonus, restore: restoreVitals, nextDelayMs: 10000, finalWave: false });
+    publishHostRoom();
+  }
   clearTimeout(nextWaveTimer);
   nextWaveAt=performance.now()+10000;
   nextWaveTimer = window.setTimeout(() => beginWave(currentWave + 1), 10000);
 }
 
 function finishGame(won) {
+  coopRespawnAt = 0;
+  if (coop?.isHost()) {
+    coop.broadcast({ type: "match-end", won: Boolean(won) });
+  }
   gameOver = !won;
   missionComplete = won;
   waveActive = false;
@@ -8918,12 +10345,24 @@ function movePlayer(delta) {
   forward.normalize();
   right.crossVectors(forward, camera.up).normalize();
   moveDirection.set(0, 0, 0).addScaledVector(forward, inputZ).addScaledVector(right, inputX);
-  if (moveDirection.lengthSq() > 0) moveDirection.normalize().multiplyScalar(speed * delta);
+  if (moveDirection.lengthSq() > 0) {
+    moveDirection.normalize();
+    _playerMoveDirX = moveDirection.x;
+    _playerMoveDirZ = moveDirection.z;
+    moveDirection.multiplyScalar(speed * delta);
+  } else {
+    _playerMoveDirX = 0;
+    _playerMoveDirZ = 0;
+  }
 
   const nextX = camera.position.x + moveDirection.x;
   if (!collides(nextX, camera.position.z)) camera.position.x = nextX;
   const nextZ = camera.position.z + moveDirection.z;
   if (!collides(camera.position.x, nextZ)) camera.position.z = nextZ;
+
+  // Solid collision against hostile enemies, active yielding for tamed allies,
+  // and gentle soft slide against co-op teammates.
+  resolvePlayerUnitCollisions(delta, clock.elapsedTime);
 
   velocity.y -= 20 * delta;
   camera.position.y += velocity.y * delta;
@@ -8995,6 +10434,7 @@ function resetGame({ clearMapSelection = false } = {}) {
   nextWaveAt=0;
   missionComplete = false;
   gameOver = false;
+  coopRespawnAt = 0;
   deathAnimationActive=false;damageFlashEl.classList.remove("fatal-hit");
   playerHealth = PLAYER.maxHealth;
   nanoShield=NANO_SHIELD_MAX;
@@ -9146,6 +10586,7 @@ function changeWaveLevel() {
   clearCurrentCombat();
   missionComplete = false;
   gameOver = false;
+  coopRespawnAt = 0;
   deathAnimationActive=false;damageFlashEl.classList.remove("fatal-hit");
   playerHealth = PLAYER.maxHealth;
   nanoShield=NANO_SHIELD_MAX;
@@ -9203,10 +10644,23 @@ function isMatchInProgress() {
   return matchStarted && !missionComplete && !gameOver;
 }
 
+function getCoopSpawnPosition(slot = 0) {
+  const offsets = [
+    [0, 18],
+    [2.6, 18],
+    [-2.6, 18],
+    [0, 20.4],
+  ];
+  const [sx, sz] = offsets[Math.abs(Number(slot) || 0) % offsets.length];
+  return { x: sx, y: PLAYER.eyeHeight, z: sz };
+}
+
 function showGameplayUI() {
   matchStarted = true;
   document.body.classList.add("play-mode");
   menu.classList.add("hidden");
+  multiplayerLobbyEl?.classList.add("hidden");
+  coopDeployPromptEl?.classList.add("hidden");
   completeScreen.classList.add("hidden");
   hud.classList.remove("hidden");
   squadPanelEl.classList.remove("hidden");
@@ -9215,9 +10669,10 @@ function showGameplayUI() {
   if (currentWave === 0 && !waveActive && !introActive && !introCompletedThisRun) {
     clearTimeout(nextWaveTimer);
     if (coop?.isClient()) {
-      // Client joins slightly to the side of Host so both players immediately see each other!
       introCompletedThisRun = true;
-      camera.position.set(2.2, PLAYER.eyeHeight, 18);
+      const pos = getCoopSpawnPosition(coop.state.localSlot || 1);
+      camera.position.set(pos.x, pos.y, pos.z);
+      camera.rotation.set(0, 0, 0);
       statusEl.textContent = "CO-OP CONNECTED — SYNCING WITH HOST";
     } else {
       startIntroCinematic();
@@ -9228,11 +10683,12 @@ function showGameplayUI() {
 function updateMenuState(){
   const resumable = isMatchInProgress();
   const inCoop = Boolean(coop?.isActive?.());
+  const coopLive = inCoop && Boolean(coop?.state?.started);
   const mapLocked = resumable || inCoop;
   const canReset = resumable && !coop?.isClient?.();
   restartButtonEl.classList.toggle("hidden", !canReset);
-  playButtonLabelEl.textContent = resumable ? "RESUME GAME" : "PLAY SOLO";
-  const canPlay = resumable || soloMapSelected;
+  playButtonLabelEl.textContent = coopLive ? "RESUME CO-OP" : resumable ? "RESUME GAME" : "PLAY SOLO";
+  const canPlay = resumable || soloMapSelected || coopLive;
   if (playButtonEl) {
     playButtonEl.disabled = !canPlay;
     playButtonEl.title = canPlay ? "" : "Select a map above first";
@@ -9289,7 +10745,7 @@ function startGameInput() {
 }
 
 playButtonEl?.addEventListener("click", () => {
-  if (!isMatchInProgress() && !soloMapSelected) return;
+  if (!isMatchInProgress() && !soloMapSelected && !(coop?.isActive() && coop.state.started)) return;
   initAudio();
   startGameInput();
 });
@@ -9313,10 +10769,12 @@ updateMenuState();
 window.addEventListener("pagehide",submitRunScoreBeacon);
 
 controls.addEventListener("lock", () => {
+  coopDeployPromptEl?.classList.add("hidden");
   showGameplayUI();
 });
 
 controls.addEventListener("unlock", () => {
+  coopDeployPromptEl?.classList.add("hidden");
   document.body.classList.remove("play-mode");
   firingHeld=false;
   keys.clear();
@@ -9809,7 +11267,11 @@ window.setTimeout(measureServerPing,700);
 window.setInterval(measureServerPing,10000);
 
 function updateWaveStatusHud(){
-  if(currentWave===0){setStatusTextCached("PREPARE FOR WAVE 1");return;}
+  if (coopRespawnAt > 0) {
+    const rem = Math.max(1, Math.ceil((coopRespawnAt - performance.now()) / 1000));
+    setStatusTextCached(`SUIT DOWN // REBOOTING IN ${rem}S`);
+    return;
+  }
   if(missionComplete){setStatusTextCached("ALL 50 WAVES CLEARED");return;}
   if(gameOver){setStatusTextCached(`WAVE ${currentWave} FAILED`);return;}
   if(waveActive){
@@ -9827,6 +11289,7 @@ function updateWaveStatusHud(){
         : `WAVE ${currentWave} CLEARED // WAVE ${currentWave+1} IN ${seconds}S`);
     return;
   }
+  if(currentWave===0){setStatusTextCached(coop?.isClient() ? "CO-OP CONNECTED // WAITING FOR WAVE 1" : "PREPARE FOR WAVE 1");return;}
   setStatusTextCached(`WAVE ${currentWave} // STANDBY`);
 }
 
@@ -10098,6 +11561,10 @@ const coopReadyBtn = document.querySelector("#coop-ready-button");
 const coopRosterListEl = document.querySelector("#coop-roster-list");
 const coopRoomStatusEl = document.querySelector("#coop-room-status");
 const coopServerNameInput = document.querySelector("#coop-server-name");
+const coopJoinCodeInput = document.querySelector("#coop-join-code");
+const coopJoinCodeBtn = document.querySelector("#coop-join-code-button");
+const coopDeployPromptEl = document.querySelector("#coop-deploy-prompt");
+const coopDeployBtn = document.querySelector("#coop-deploy-button");
 const coopActiveBar = document.querySelector("#coop-active-bar");
 const coopRoomCodeEl = document.querySelector("#coop-room-code");
 const coopCopyBtn = document.querySelector("#coop-copy-button");
@@ -10146,6 +11613,8 @@ function createRemotePlayerAvatar(id, name = "TEAMMATE") {
   scene.add(group);
   const avatar = {
     id, name, group, operative, gunAccent: operative.weaponAccentMat, tag,
+    isRemotePlayer: true,
+    alive: true,
     weaponId: PRIMARY_WEAPON.id,
     targetPos: new THREE.Vector3(0, 0, 14),
     targetYaw: 0,
@@ -10180,6 +11649,7 @@ function clearRemoteEnemies() {
     disposeEnemyResources(enemy);
   }
   remoteEnemies.clear();
+  coopHostilesRemaining = null;
   updateEnemyCount();
 }
 
@@ -10194,6 +11664,56 @@ function updateCoopUI(text, tone, state) {
   if (coopRoomCodeEl && active) coopRoomCodeEl.textContent = `NEON-${state.code}`;
 }
 
+function clearSoloStateForCoop() {
+  if (!matchStarted && enemies.length === 0 && currentWave === 0 && !waveActive) return;
+  resetGame({ clearMapSelection: false });
+}
+
+function enterCoopMatch({ isAutoStart = false } = {}) {
+  window.clearInterval(coopLobbyRefreshTimer);
+  coopLobbyRefreshTimer = 0;
+  if (!matchStarted) {
+    clearSoloStateForCoop();
+  }
+  matchStarted = true;
+  multiplayerLobbyEl?.classList.add("hidden");
+  menu.classList.add("hidden");
+  completeScreen.classList.add("hidden");
+  hud.classList.remove("hidden");
+  squadPanelEl.classList.remove("hidden");
+
+  if (coop.isClient() && !introCompletedThisRun) {
+    introCompletedThisRun = true;
+    const pos = getCoopSpawnPosition(coop.state.localSlot || 1);
+    camera.position.set(pos.x, pos.y, pos.z);
+    camera.rotation.set(0, 0, 0);
+    velocity.set(0, 0, 0);
+    statusEl.textContent = "CO-OP CONNECTED — SYNCING WITH HOST";
+  }
+  updateMenuState();
+  initAudio();
+
+  if (isMobileDevice) {
+    enterMobileGame();
+    return;
+  }
+
+  // On desktop, browsers block requestPointerLock() if triggered from an async WebRTC message
+  // without a direct user click. Always show the one-click Deploy overlay if lock isn't active!
+  if (isAutoStart) {
+    coopDeployPromptEl?.classList.remove("hidden");
+    return;
+  }
+  try {
+    controls.lock();
+  } catch { /* fallback below */ }
+  window.setTimeout(() => {
+    if (!controls.isLocked && matchStarted && coop.isActive() && coop.state.started && !gameOver && !missionComplete && menu.classList.contains("hidden")) {
+      coopDeployPromptEl?.classList.remove("hidden");
+    }
+  }, 160);
+}
+
 function handleCoopMessage(msg) {
   if (!msg) return;
   if (msg.type === "player-state" && msg.id && msg.id !== coop.state.localId) {
@@ -10204,6 +11724,8 @@ function handleCoopMessage(msg) {
     avatar.targetPitch = msg.pitch || 0;
     avatar.walking = Boolean(msg.walking);
     avatar.airborne = Boolean(msg.airborne);
+    avatar.alive = msg.alive !== false;
+    avatar.group.visible = avatar.alive;
     if (typeof msg.points === "number") avatar.points = msg.points;
     if (msg.name) avatar.name = msg.name;
     if (msg.weaponId) avatar.weaponId = msg.weaponId;
@@ -10219,30 +11741,87 @@ function handleCoopMessage(msg) {
     createTracer(_coopTempStart, _coopTempEnd, w);
     return;
   }
-  if (msg.type === "kicked") {
+  if (msg.type === "enemy-projectile" && coop.isClient()) {
+    const mesh = acquireProjectileMesh(Number(msg.color) || 0x43f4d0);
+    mesh.position.set(Number(msg.x) || 0, Number(msg.y) || 1, Number(msg.z) || 0);
+    const direction = new THREE.Vector3(Number(msg.dx) || 0, Number(msg.dy) || 0, Number(msg.dz) || 1).normalize();
+    enemyProjectiles.push({
+      mesh,
+      direction,
+      speed: Number(msg.speed) || 8,
+      damage: 0,
+      homing: Boolean(msg.homing),
+      life: 5,
+      targetAvatar: null,
+      targetId: msg.targetId || "",
+      isVisualOnly: true,
+    });
+    return;
+  }
+  if (msg.type === "ability-fx" && coop.isClient()) {
+    _coopTempStart.set(Number(msg.x) || 0, Number(msg.y) || 0, Number(msg.z) || 0);
+    createAbilityEffect(String(msg.kind || "pulse-ring"), _coopTempStart, {
+      color: msg.color ?? undefined,
+      radius: Number(msg.radius) || 2.2,
+      life: Number(msg.life) || 0.65,
+      damage: 0,
+      fromNetwork: true,
+    });
+    return;
+  }
+  if (msg.type === "wave-clear" && coop.isClient()) {
+    waveActive = false;
+    const bonus = Math.max(0, Math.round(Number(msg.bonus) || 0));
+    if (bonus) awardCredits(bonus, "WAVE");
+    if (msg.restore) {
+      playerHealth = Math.min(PLAYER.maxHealth, playerHealth + 30);
+      ammo = activeMagCapacity();
+      if (activeWeaponSlot === 0) primaryAmmo = ammo;
+      else secondaryAmmo = ammo;
+      ammoEl.textContent = String(ammo);
+      updateHealthHud();
+    }
+    const delayMs = Math.max(1000, Number(msg.nextDelayMs) || 10000);
+    nextWaveAt = performance.now() + delayMs;
+    tone(440, .15, .08, "sine");
+    tone(660, .22, .06, "sine", sfxBus, .12);
+    return;
+  }
+  if (msg.type === "match-end" && coop.isClient()) {
+    finishGame(Boolean(msg.won));
+    return;
+  }
+  if (msg.type === "kicked" || msg.type === "host-disconnected") {
+    coopDeployPromptEl?.classList.add("hidden");
     for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
     clearRemoteEnemies();
-    updateCoopUI("You were kicked by the host.", "error", coop.state);
+    if (matchStarted) {
+      if (controls.isLocked) controls.unlock();
+      resetGame({ clearMapSelection: false });
+    }
+    updateCoopUI(msg.type === "kicked" ? "You were kicked by the host." : "Disconnected from Co-op host.", "error", coop.state);
     loadServerList();
     return;
   }
   if (msg.type === "map-sync" && msg.mapId) {
-    applyArenaMap(msg.mapId);
+    if (activeMapId !== msg.mapId) applyArenaMap(msg.mapId);
     const roomMapEl = document.querySelector("#coop-room-map");
     if (roomMapEl) roomMapEl.textContent = msg.mapId === "beach" ? "BEACH" : "ORBITAL";
     return;
   }
+  if (msg.type === "welcome-ready") {
+    if (msg.mapId && activeMapId !== msg.mapId) applyArenaMap(msg.mapId);
+    clearSoloStateForCoop();
+    updateMenuState();
+    return;
+  }
   if (msg.type === "match-start") {
-    if (msg.mapId) applyArenaMap(msg.mapId);
-    window.clearInterval(coopLobbyRefreshTimer);
-    coopLobbyRefreshTimer = 0;
-    multiplayerLobbyEl?.classList.add("hidden");
-    initAudio();
-    startGameInput();
+    if (msg.mapId && activeMapId !== msg.mapId) applyArenaMap(msg.mapId);
+    enterCoopMatch({ isAutoStart: true });
     return;
   }
   if (msg.type === "peer-joined" && coop.isHost()) {
-    // Immediately sync the ongoing wave & enemies to a late-joining player!
+    // Immediately sync the ongoing wave, prep timer & enemies to a late-joining player!
     _coopLastEnemySend = 0;
     _coopLastPlayerSend = 0;
     publishHostRoom();
@@ -10251,14 +11830,16 @@ function handleCoopMessage(msg) {
   if (msg.type === "enemy-killed" && coop.isClient()) {
     const enemy = remoteEnemies.get(msg.netId);
     if (enemy) {
-      playEnemySound(enemy, "death", 1);
       remoteEnemies.delete(msg.netId);
-      const idx = enemies.indexOf(enemy);
-      if (idx >= 0) enemies.splice(idx, 1);
+      const explosive = Boolean(msg.explosive || enemy.typeId === 3);
+      playEnemySound(enemy, explosive ? "explosion" : "death", explosive ? 1.65 : 1);
       removeEnemyFromHitMeshes(enemy);
       hideHostileTracking(enemy);
-      scene.remove(enemy.group);
-      disposeEnemyResources(enemy);
+      enemy.alive = false;
+      enemy.dying = true;
+      enemy.deathTime = 0;
+      enemy.deathBaseY = enemy.group.position.y;
+      enemy.deathBaseRotationY = enemy.group.rotation.y;
     }
     const pts = Math.max(0, Math.round(Number(msg.points) || 0));
     const cash = Math.max(0, Math.round(Number(msg.cash) || 0));
@@ -10273,25 +11854,45 @@ function handleCoopMessage(msg) {
     updateEnemyCount();
     return;
   }
+  if (msg.type === "player-damage" && msg.targetId === coop.state.localId) {
+    damagePlayer(Math.min(250, Math.max(1, Number(msg.amount) || 8)), String(msg.source || "Hostile"));
+    return;
+  }
   if (msg.type === "enemy-hit" && coop.isHost()) {
     const enemy = enemies.find((e) => e.netId === msg.netId && e.alive && !e.tamed);
-    if (enemy) damageEnemy(enemy, Math.min(300, Math.max(1, Number(msg.damage) || 25)), msg.hitPart || "body", true);
+    if (enemy) damageEnemy(enemy, Math.min(5000, Math.max(1, Number(msg.damage) || 25)), msg.hitPart || "body", true);
     return;
   }
   if (msg.type === "enemy-snapshot" && coop.isClient()) {
     if (typeof msg.wave === "number" && msg.wave !== currentWave) {
       currentWave = msg.wave;
       scoreEl.textContent = String(currentWave);
-      statusEl.textContent = `CO-OP WAVE ${currentWave}`;
+      if (currentWave > 0) waveStartedAt = performance.now();
     }
     waveActive = Boolean(msg.active);
+    if (typeof msg.rem === "number") coopHostilesRemaining = msg.rem;
+    if (typeof msg.prepMs === "number") {
+      nextWaveAt = msg.prepMs > 200 ? performance.now() + msg.prepMs : 0;
+    }
+    if (activeMapId === "beach" && typeof msg.beachTime === "number" && Number.isFinite(msg.beachTime)) {
+      const diff = msg.beachTime - beachDayTime;
+      if (Math.abs(diff) > 2.5) {
+        beachDayTime = msg.beachTime;
+        updateBeachDayNightCycle(0);
+      }
+    }
     const seen = new Set();
     const list = Array.isArray(msg.enemies) ? msg.enemies : [];
     for (const snap of list) {
       seen.add(snap.netId);
       let enemy = remoteEnemies.get(snap.netId);
       if (!enemy) {
-        enemy = spawnEnemy(snap.typeId, Boolean(snap.elite));
+        enemy = spawnEnemy(snap.typeId, Boolean(snap.elite), {
+          x: snap.x,
+          y: snap.y,
+          z: snap.z,
+          ry: snap.ry || 0,
+        });
         if (!enemy) continue;
         enemy.netId = snap.netId;
         enemy.isRemote = true;
@@ -10303,16 +11904,23 @@ function handleCoopMessage(msg) {
       enemy.maxHealth = snap.maxHp;
       enemy.targetPos.set(snap.x, snap.y, snap.z);
       enemy.targetRy = snap.ry || 0;
+      enemy._netMove = Number(snap.mv) || 0;
+      enemy._netAtk = Number(snap.atk) || 0;
+      enemy._netStun = Boolean(snap.stun);
+      enemy._netSkill = Boolean(snap.sk);
+      enemy._netSkillT = Number(snap.skT) || 0;
     }
     for (const [netId, enemy] of remoteEnemies.entries()) {
       if (!seen.has(netId)) {
         remoteEnemies.delete(netId);
-        const idx = enemies.indexOf(enemy);
-        if (idx >= 0) enemies.splice(idx, 1);
-        removeEnemyFromHitMeshes(enemy);
-        hideHostileTracking(enemy);
-        scene.remove(enemy.group);
-        disposeEnemyResources(enemy);
+        if (!enemy.dying) {
+          const idx = enemies.indexOf(enemy);
+          if (idx >= 0) enemies.splice(idx, 1);
+          removeEnemyFromHitMeshes(enemy);
+          hideHostileTracking(enemy);
+          scene.remove(enemy.group);
+          disposeEnemyResources(enemy);
+        }
       }
     }
     updateEnemyCount();
@@ -10407,7 +12015,7 @@ function stopRoomHeartbeat() {
 }
 
 async function publishHostRoom() {
-  if (!coop.isHost() || !coop.state.code) return;
+  if (!coop.isHost() || !coop.state.code || !coop.isSignalingHealthy()) return;
   const customName = coopServerNameInput?.value.trim() || `${localPlayerDisplayName()}'s Server`;
   try {
     await fetch("/api/rooms", {
@@ -10480,7 +12088,6 @@ async function loadServerList() {
         btn.disabled = true;
         btn.textContent = "...";
         try {
-          applyArenaMap(roomMap);
           await coop.joinRoom(room.code, localPlayerDisplayName());
           loadServerList();
         } catch (err) {
@@ -10504,6 +12111,7 @@ async function loadServerList() {
 function openMultiplayerLobby() {
   menu.classList.add("hidden");
   multiplayerLobbyEl?.classList.remove("hidden");
+  preloadPeerJS(); // Warm PeerJS CDN script before user clicks Host or Join!
   loadServerList();
   window.clearInterval(coopLobbyRefreshTimer);
   coopLobbyRefreshTimer = window.setInterval(loadServerList, 8000);
@@ -10532,14 +12140,47 @@ coopEnterBtn?.addEventListener("click", () => {
       updateCoopUI("Wait for all players to click READY before starting.", "error", coop.state);
       return;
     }
+    if (!coop.state.started) clearSoloStateForCoop();
     coop.startMatch();
     publishHostRoom();
   }
-  window.clearInterval(coopLobbyRefreshTimer);
-  coopLobbyRefreshTimer = 0;
-  multiplayerLobbyEl?.classList.add("hidden");
+  enterCoopMatch({ isAutoStart: false });
+});
+
+async function joinCoopByCode() {
+  const raw = coopJoinCodeInput?.value.trim() || "";
+  if (!raw) {
+    updateCoopUI("Enter a room code (e.g. ABCD) to join.", "error", coop.state);
+    return;
+  }
+  if (coopJoinCodeBtn) coopJoinCodeBtn.disabled = true;
+  try {
+    await coop.joinRoom(raw, localPlayerDisplayName());
+    if (coopJoinCodeInput) coopJoinCodeInput.value = "";
+    loadServerList();
+  } catch (err) {
+    updateCoopUI(err.message || "Could not join room.", "error", coop.state);
+  } finally {
+    if (coopJoinCodeBtn) coopJoinCodeBtn.disabled = false;
+  }
+}
+coopJoinCodeBtn?.addEventListener("click", joinCoopByCode);
+coopJoinCodeInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    joinCoopByCode();
+  }
+});
+
+function deployFromCoopPrompt() {
   initAudio();
+  coopDeployPromptEl?.classList.add("hidden");
   startGameInput();
+}
+coopDeployPromptEl?.addEventListener("click", deployFromCoopPrompt);
+coopDeployBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  deployFromCoopPrompt();
 });
 
 document.querySelectorAll("#solo-map-picker .map-chip").forEach((chip) => {
@@ -10566,7 +12207,7 @@ coopHostBtn?.addEventListener("click", async () => {
     await coop.hostRoom(localPlayerDisplayName(), selectedMap);
     await publishHostRoom();
     stopRoomHeartbeat();
-    coopHeartbeatTimer = window.setInterval(publishHostRoom, 15000);
+    coopHeartbeatTimer = window.setInterval(publishHostRoom, 10000);
     loadServerList();
   } catch (err) {
     updateCoopUI(err.message || "Could not create server.", "error", coop.state);
@@ -10586,6 +12227,7 @@ coopLeaveBtn?.addEventListener("click", async () => {
   const wasHost = coop.isHost();
   const oldCode = coop.state.code;
   stopRoomHeartbeat();
+  coopDeployPromptEl?.classList.add("hidden");
   for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
   clearRemoteEnemies();
   coop.leave("Left server — returned to lobby.");
@@ -10634,23 +12276,53 @@ function updateCoop(delta, elapsed) {
     });
   }
 
-  // Smoothly interpolate remote enemies for Clients (no local AI fighting the Host!)
+  // Smoothly interpolate remote enemies for Clients with full walk, attack, stun & skill poses!
   if (coop.isClient()) {
     const farStride = GRAPHICS_PRESETS[activeGraphicsPreset].animationFarStride;
     const farDistSq = GRAPHICS_PRESETS[activeGraphicsPreset].animationFarDistance ** 2;
     let idx = 0;
     for (const enemy of remoteEnemies.values()) {
       const distSq = enemy.group.position.distanceToSquared(enemy.targetPos);
-      enemy.group.position.lerp(enemy.targetPos, smooth);
+      if (distSq > 64) enemy.group.position.copy(enemy.targetPos);
+      else enemy.group.position.lerp(enemy.targetPos, smooth);
       enemy.group.rotation.y = _lerpAngle(enemy.group.rotation.y, enemy.targetRy, smooth);
+      const moveAmt = Math.max(enemy._netMove || 0, distSq > 0.0025 ? 0.85 : 0);
+      if (moveAmt > 0.04) enemy.walkPhase += delta * enemy.speed * 4.2;
+      enemy.attackAnimation = Math.max(THREE.MathUtils.damp(enemy.attackAnimation || 0, 0, 4.5, delta), enemy._netAtk || 0);
       const camDistSq = enemy.group.position.distanceToSquared(camera.position);
       if (farStride <= 1 || camDistSq <= farDistSq || (renderFrame + idx) % farStride === 0) {
         try {
-          applyEnemyPose(enemy, { elapsed, movementAmount: distSq > 0.002 ? 1 : 0 });
+          const def = getEnemyDefinition(enemy.typeId);
+          const stunnedDur = def?.animations?.stunnedDuration || 2.2;
+          const stunnedProgress = enemy._netStun ? (elapsed % stunnedDur) / stunnedDur : null;
+          applyEnemyPose(enemy, {
+            elapsed,
+            movementAmount: moveAmt,
+            walkPhase: enemy.walkPhase,
+            attackStrength: enemy.attackAnimation,
+            stunnedProgress,
+          });
+          if (enemy._netStun) keepEnemyAboveArenaFloor(enemy);
+          if (enemy._netSkill && def) {
+            applyEnemySkillPose(enemy, def, enemy._netSkillT || 0, def.animations?.skillDuration || 2.4);
+          }
         } catch { /* ignore if pose helper skips */ }
       }
       idx += 1;
     }
+  }
+
+  // Handle Co-op suit reboot/respawn timer when downed while teammates remain alive
+  if (coopRespawnAt > 0 && performance.now() >= coopRespawnAt) {
+    coopRespawnAt = 0;
+    playerHealth = PLAYER.maxHealth;
+    nanoShield = NANO_SHIELD_MAX;
+    damageFlashEl.classList.remove("fatal-hit", "hit", "shield-hit");
+    const pos = getCoopSpawnPosition(coop.state.localSlot || 0);
+    camera.position.set(pos.x, pos.y, pos.z);
+    velocity.set(0, 0, 0);
+    updateHealthHud();
+    setStatusTextCached("SUIT RESTORED // BACK IN COMBAT");
   }
 
   if (!coop.isActive()) return;
@@ -10659,7 +12331,7 @@ function updateCoop(delta, elapsed) {
   // Broadcast local player state (~15 Hz)
   if (now - _coopLastPlayerSend >= 66) {
     _coopLastPlayerSend = now;
-    const moving = keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD");
+    const moving = (keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD")) && coopRespawnAt === 0;
     const feetY = noClipMode ? camera.position.y - PLAYER.eyeHeight : Math.max(0, camera.position.y - PLAYER.eyeHeight);
     camera.getWorldDirection(_tpForward);
     _tpForward.y = 0;
@@ -10676,17 +12348,19 @@ function updateCoop(delta, elapsed) {
       weaponId: activeWeapon().id,
       weaponColor: activeWeapon().color,
       points: runPoints,
+      alive: coopRespawnAt === 0 && !gameOver,
       walking: moving,
       airborne: !canJump && !noClipMode,
     });
   }
 
-  // Host broadcasts authoritative enemy snapshot (~12 Hz)
+  // Host broadcasts authoritative enemy snapshot + wave prep timer + Beach day/night (~12 Hz)
   if (coop.isHost() && now - _coopLastEnemySend >= 85) {
     _coopLastEnemySend = now;
     const snapshot = [];
     for (const enemy of enemies) {
       if (!enemy.alive || enemy.tamed || !enemy.netId) continue;
+      const skillActive = Boolean(enemy.skillAnimation && elapsed < enemy.skillAnimation.endsAt);
       snapshot.push({
         netId: enemy.netId,
         typeId: enemy.typeId,
@@ -10697,9 +12371,22 @@ function updateCoop(delta, elapsed) {
         ry: +enemy.group.rotation.y.toFixed(3),
         hp: Math.ceil(enemy.health),
         maxHp: enemy.maxHealth,
+        mv: +(enemy._lastMoveAmt || 0).toFixed(2),
+        atk: +(enemy.attackAnimation || 0).toFixed(2),
+        stun: enemy.capturable ? 1 : 0,
+        sk: skillActive ? 1 : 0,
+        skT: skillActive ? +(elapsed - enemy.skillAnimation.startedAt).toFixed(2) : 0,
       });
     }
-    coop.broadcast({ type: "enemy-snapshot", wave: currentWave, active: waveActive, enemies: snapshot });
+    coop.broadcast({
+      type: "enemy-snapshot",
+      wave: currentWave,
+      active: waveActive,
+      rem: countLivingHostiles() + spawnQueue.length,
+      prepMs: nextWaveAt > now ? Math.round(nextWaveAt - now) : 0,
+      beachTime: activeMapId === "beach" ? +beachDayTime.toFixed(1) : null,
+      enemies: snapshot,
+    });
   }
 }
 
@@ -10714,10 +12401,12 @@ function animate() {
   const rawDelta = Math.min(clock.getDelta(), 0.05);
   const delta = enemyIntroActive ? rawDelta * 0.1 : rawDelta;
   const elapsed = clock.elapsedTime;
-  const worldRunning = (gameplayActive() || currentWave > 0) && !missionComplete && !gameOver && !introActive;
-  // When idling on the menu / result screen with no active match or Co-op session,
-  // throttle background menu preview rendering to ~20 FPS so idle GPU usage stays minimal.
-  if (!worldRunning && !introActive && !enemyIntroActive && !coop?.isActive() && renderFrame % 3 !== 0) {
+  const worldRunning = (gameplayActive() || currentWave > 0 || (coop?.isActive() && coop.state.started)) && !missionComplete && !gameOver && !introActive;
+  const lobbyCovering = Boolean(multiplayerLobbyEl && !multiplayerLobbyEl.classList.contains("hidden"));
+  // Throttle background WebGL rendering while idling in menus or the opaque multiplayer lobby
+  // so low-end laptops/Wi-Fi WebRTC handshakes never get starved by 3D rendering!
+  if ((!worldRunning || lobbyCovering) && !introActive && !enemyIntroActive && renderFrame % 4 !== 0) {
+    if (coop?.isActive()) updateCoop(delta, elapsed);
     return;
   }
   if (!enemyIntroActive && !introActive && enemyIntroQueue.length > 0 && gameplayActive() && !missionComplete && !gameOver) {
@@ -10730,17 +12419,23 @@ function animate() {
     }
   }
   if (worldRunning) {
-    if (gameplayActive() && firingHeld && !enemyIntroActive) shoot();
-    if (gameplayActive() && !enemyIntroActive) movePlayer(delta);
+    const canAct = gameplayActive() && !enemyIntroActive && coopRespawnAt === 0;
+    if (canAct && firingHeld) shoot();
+    if (canAct) movePlayer(delta);
     updatePlayerRegeneration(delta,elapsed);
     updateSpawning(delta);
-    if (!coop?.isClient()) updateEnemies(delta, elapsed);
-    if (!coop?.isClient()) expireCapturableEnemies();
+    if (!coop?.isClient()) {
+      updateEnemies(delta, elapsed);
+      expireCapturableEnemies();
+    } else {
+      updateOnlyEnemyDeaths(delta);
+      resolvePlayerUnitCollisions(delta, elapsed);
+    }
     updateProjectiles(delta);
     updateAbilityEffects(delta);
     updateNanoCells(delta,elapsed);
     updateSquadUI(elapsed);
-    if (gameplayActive()) updateCapturePrompt();
+    if (canAct) updateCapturePrompt();
   } else {updateOnlyEnemyDeaths(delta);updateNanoCells(delta,elapsed);}
   updateBulletVfx(delta);
   flushPlayerDamageFeedback();

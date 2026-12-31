@@ -1,4 +1,4 @@
-const ROOM_TTL_SECONDS = 45;
+const ROOM_TTL_SECONDS = 28;
 
 const JSON_HEADERS = {
   "Cache-Control": "no-store",
