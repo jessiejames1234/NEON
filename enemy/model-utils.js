@@ -1,14 +1,19 @@
 import * as THREE from "three";
 import {RoundedBoxGeometry} from "three/addons/geometries/RoundedBoxGeometry.js";
+import {batchStaticGroup} from "../mesh-batcher.js";
 
 export {THREE};
-export const unitBoxGeometry=new RoundedBoxGeometry(1,1,1,2,.075);
-export const unitSphereGeometry=new THREE.SphereGeometry(.5,10,7);
+export const unitBoxGeometry=new RoundedBoxGeometry(1,1,1,1,.075);
+export const unitSphereGeometry=new THREE.SphereGeometry(.5,8,6);
 export const unitCylinderGeometry=new THREE.CylinderGeometry(.5,.5,1,8);
 export const unitConeGeometry=new THREE.ConeGeometry(.5,1,8);
-export const unitTorusGeometry=new THREE.TorusGeometry(.5,.08,7,16);
+export const unitTorusGeometry=new THREE.TorusGeometry(.5,.08,5,12);
 export const unitCapsuleGeometry=new THREE.CapsuleGeometry(.28,.44,4,8);
 export const unitDiamondGeometry=new THREE.OctahedronGeometry(.5,1);
+const SHARED_ENEMY_GEOS=new Set([
+  unitBoxGeometry,unitSphereGeometry,unitCylinderGeometry,unitConeGeometry,
+  unitTorusGeometry,unitCapsuleGeometry,unitDiamondGeometry,
+]);
 
 let modelAnisotropy=1;
 const armorTextures=new Map();
@@ -92,8 +97,70 @@ export function buildHumanoid(ctx,{width=.72,height=1,shoulderArmor=false,helmet
   add(box,darkMaterial,[.18,.16,.13],[.34,.65,-.24],[0,.2,0]);add(box,accentMaterial,[.18,.16,.13],[-.34,.65,-.24],[0,-.2,0]);
 }
 
+function batchEnemyStaticParts(ctx){
+  const protectedObjs=new Set();
+  const containers=[ctx.group];
+  const seenContainers=new Set([ctx.group]);
+  const walk=(value,key)=>{
+    if(!value||typeof value!=="object"||key==="explosionPieces")return;
+    if(value.isObject3D){
+      if(value!==ctx.group){
+        protectedObjs.add(value);
+        if(!value.isMesh&&value.children.length>0&&!seenContainers.has(value)){
+          seenContainers.add(value);
+          containers.push(value);
+        }
+      }
+      return;
+    }
+    if(Array.isArray(value)){
+      for(let i=0;i<value.length;i+=1)walk(value[i],key);
+      return;
+    }
+    for(const [k,v] of Object.entries(value))walk(v,k);
+  };
+  walk(ctx.parts,"");
+
+  const glowRatPieces=ctx.parts.glowRat?.explosionPieces||null;
+  for(let i=0;i<containers.length;i+=1){
+    const container=containers[i];
+    const skipRoots=new Set(protectedObjs);
+    skipRoots.delete(container);
+    batchStaticGroup(container,{
+      skipRoots,
+      sharedGeometries:SHARED_ENEMY_GEOS,
+      shouldSkip:(mesh)=>Boolean(mesh.userData.crawlerDamageFx||mesh.userData.enemyVisualFx||mesh.children.length>0),
+      getBucketTag:(mesh)=>mesh.name==="head"?"head":"body",
+      onMerged:(mergedMesh,tag,srcMeshes)=>{
+        mergedMesh.name=tag||"body";
+        mergedMesh.castShadow=false;
+        mergedMesh.userData.basePosition=mergedMesh.position.clone();
+        mergedMesh.userData.baseRotation=mergedMesh.rotation.clone();
+        mergedMesh.userData.baseScale=mergedMesh.scale.clone();
+        if(glowRatPieces&&srcMeshes.length>0){
+          const srcSet=new Set(srcMeshes);
+          let firstRemoved=null;
+          for(let j=glowRatPieces.length-1;j>=0;j-=1){
+            if(srcSet.has(glowRatPieces[j])){
+              if(!firstRemoved)firstRemoved=glowRatPieces[j];
+              glowRatPieces.splice(j,1);
+            }
+          }
+          if(firstRemoved&&firstRemoved.userData.glowRatExplosionDirection){
+            mergedMesh.userData.glowRatExplosionDirection=firstRemoved.userData.glowRatExplosionDirection;
+            mergedMesh.userData.glowRatExplosionSpeed=firstRemoved.userData.glowRatExplosionSpeed;
+            mergedMesh.userData.glowRatExplosionSpin=firstRemoved.userData.glowRatExplosionSpin;
+            glowRatPieces.push(mergedMesh);
+          }
+        }
+      },
+    });
+  }
+}
+
 export function finishModel(ctx){
   if(ctx.elite){const ring=ctx.add(ctx.torus,new THREE.MeshBasicMaterial({color:0xffd35c}),[1.25,1.25,1.25],[0,2.05,0],[Math.PI/2,0,0]);ctx.parts.rings.push(ring);}
+  batchEnemyStaticParts(ctx);
   const addRepairAnchor=(parent,position,name)=>{
     const anchor=new THREE.Object3D();anchor.name=name;anchor.position.set(...position);parent.add(anchor);ctx.parts.repairAnchors.push(anchor);
   };

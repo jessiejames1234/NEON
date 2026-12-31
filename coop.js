@@ -211,7 +211,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     const safeMap = mapId === "beach" ? "beach" : "orbital";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(fullId, { debug: 3 });
+      const p = new Peer(fullId, { debug: 1 });
       peer = p;
       const timer = window.setTimeout(() => {
         leave("Timed out creating Co-op room.");
@@ -266,7 +266,7 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
     state.localName = String(playerName || "PLAYER").trim().slice(0, 18) || "PLAYER";
 
     return new Promise((resolve, reject) => {
-      const p = new Peer(undefined, { debug: 3 });
+      const p = new Peer(undefined, { debug: 1 });
       peer = p;
       let settled = false;
       let stage = "signaling";

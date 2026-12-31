@@ -10,7 +10,7 @@ function buildModel(ctx){
   const rubber=makeMaterial(0x071015,.01,.18);
   const cyan=new THREE.MeshBasicMaterial({color:0x62edff});
   const red=new THREE.MeshBasicMaterial({color:0xff405d});
-  const shieldGlass=new THREE.MeshPhysicalMaterial({color:0x78d7e3,roughness:.18,metalness:.12,transparent:true,opacity:.34,transmission:.18,depthWrite:true});
+  const shieldGlass=new THREE.MeshStandardMaterial({color:0x78d7e3,emissive:0x1c6572,emissiveIntensity:.22,roughness:.16,metalness:.18,transparent:true,opacity:.34,depthWrite:false});
 
   const attach=(rig,member)=>{
     rig.attach(member);
