@@ -1024,12 +1024,28 @@ export function createOperativeCharacter(lib, {
   let currentWeaponId = null;
   const TP_WEAPON_SCALE = 0.72;
 
+  // 3rd-person dynamic combat state (recoil, muzzle flash, reciprocating bolt/slide, drum spin)
+  let tpRecoil = 0;
+  let tpRecoilKick = 0;
+  let tpRecoilSign = 1;
+  let tpActionKick = 0;
+  let tpFlashTimer = 0;
+  let tpFlashDuration = 0.085;
+  let tpFlashWeapon = null;
+  let tpDrumAngle = 0;
+  let tpDrumTarget = 0;
+  let tpShotAge = 99;
+  let tpLastShotId = "";
+
   function ensureWeaponMounted(weaponId = "pulse-rifle") {
     const id = weaponId || "pulse-rifle";
-    if (id === currentWeaponId && mountedWeapons.has(id)) return;
+    if (id === currentWeaponId && mountedWeapons.has(id)) return mountedWeapons.get(id);
 
     for (const [k, entry] of mountedWeapons.entries()) {
       entry.wrapper.visible = k === id;
+      if (k !== id && entry.model?.userData?.muzzleFlash) {
+        entry.model.userData.muzzleFlash.visible = false;
+      }
     }
 
     let entry = mountedWeapons.get(id);
@@ -1048,13 +1064,26 @@ export function createOperativeCharacter(lib, {
       wrapper.add(model);
       weaponPivot.add(wrapper);
 
+      // Exact barrel tip anchor on the real 3D weapon model (used to emit remote bullets & muzzle light!)
+      const muzzleAnchor = new THREE.Object3D();
+      const mOff = built.muzzleOffset || new THREE.Vector3(0, 0.048, -0.72);
+      muzzleAnchor.position.copy(mOff);
+      model.add(muzzleAnchor);
+
+      // Exact reload magazine target anchor in weaponPivot space (for visible 3P reload hand motion!)
+      const magAnchorLocal = new THREE.Vector3(
+        -rPos.x * s,
+        (-0.09 - rPos.y) * s,
+        (-0.16 - rPos.z) * s
+      );
+
       // Compute exact corresponding foregrip IK anchor in weaponPivot local space!
       const anchorLocal = new THREE.Vector3(
         (lPos.x - rPos.x) * s,
         (lPos.y - rPos.y) * s - 0.012,
         (lPos.z - rPos.z) * s
       );
-      entry = { wrapper, model, anchorLocal };
+      entry = { wrapper, model, muzzleAnchor, anchorLocal, magAnchorLocal, scale: s };
       mountedWeapons.set(id, entry);
     }
 
@@ -1063,6 +1092,47 @@ export function createOperativeCharacter(lib, {
       foregripAnchor.position.copy(entry.anchorLocal);
       currentWeaponId = id;
     }
+    return entry || null;
+  }
+
+  function triggerShot({ weaponId = null, heavy = false } = {}) {
+    const entry = ensureWeaponMounted(weaponId || currentWeaponId || defaultWeaponId);
+    const id = currentWeaponId || defaultWeaponId;
+    const isHeavy = heavy || id === "solaris-railgun" || id === "scrap-shotgun" || id === "void-scatter" || id === "striker-dmr";
+    tpRecoil = 1.0;
+    tpRecoilKick = isHeavy ? 1.35 : (id === "hyperion-smg" || id === "vector-repeater" ? 0.72 : 1.0);
+    tpRecoilSign = Math.random() < 0.5 ? -1 : 1;
+    tpActionKick = 1.0;
+    tpShotAge = 0;
+    tpLastShotId = id;
+
+    if (id === "void-scatter") {
+      tpDrumTarget += (Math.PI * 2) / 10;
+    }
+
+    const flash = entry?.model?.userData?.muzzleFlash;
+    if (flash) {
+      flash.visible = true;
+      flash.rotation.z = Math.random() * Math.PI * 2;
+      const baseScale = flash.userData?.baseScale || 1;
+      const s = baseScale * (isHeavy ? 2.15 : 1.75) * (0.90 + Math.random() * 0.30);
+      flash.scale.set(s, s, s * (1.05 + Math.random() * 0.35));
+      if (Array.isArray(flash.userData?.materials)) {
+        for (const mat of flash.userData.materials) mat.opacity = 1.0;
+      }
+      tpFlashWeapon = flash;
+      tpFlashDuration = isHeavy ? 0.16 : 0.13;
+      tpFlashTimer = tpFlashDuration;
+    }
+  }
+
+  function getMuzzleWorldPosition(out = new THREE.Vector3()) {
+    const entry = mountedWeapons.get(currentWeaponId);
+    group.updateMatrixWorld(true);
+    if (entry?.muzzleAnchor) {
+      return entry.muzzleAnchor.getWorldPosition(out);
+    }
+    return weaponPivot.getWorldPosition(out);
   }
 
   // Mount the exact default Pulse Rifle immediately!
@@ -1091,11 +1161,24 @@ export function createOperativeCharacter(lib, {
 
   const _leftElbowPole = new THREE.Vector3(-0.50, 1.02, 0.10);
   const _upperInvMat = new THREE.Matrix4();
+  const _aimX = new THREE.Vector3();
+  const _aimY = new THREE.Vector3();
+  const _aimZ = new THREE.Vector3();
+  const _aimMat = new THREE.Matrix4();
+  const _aimLocalQ = new THREE.Quaternion();
+  const _aimRollQ = new THREE.Quaternion();
+  const _groupWorldQ = new THREE.Quaternion();
+  const _handWorldQ = new THREE.Quaternion();
+  const _invHandQ = new THREE.Quaternion();
+  const _kickLocal = new THREE.Vector3();
+  const _reloadAnchor = new THREE.Object3D();
+  weaponPivot.add(_reloadAnchor);
 
   // --------------------------------------------------------------------------
-  // H. NATURAL HUMAN LOCOMOTION & EXACT 2-HANDED COMBAT POSE CONTROLLER
+  // H. NATURAL HUMAN LOCOMOTION, EXACT AIM ALIGNMENT & 3P SHOOT/RELOAD POSE
   // --------------------------------------------------------------------------
   function updatePose({
+    delta = 0.016,
     elapsed = 0,
     moveAmt = 0,
     walkPhase = 0,
@@ -1105,12 +1188,76 @@ export function createOperativeCharacter(lib, {
     showFull = true,
     carriedEnemy = false,
     recoil = 0,
+    ads = 0,
+    firing = false,
+    reloading = false,
+    reloadProgress = 0,
     weaponColorHex = null,
     weaponId = null,
   } = {}) {
     if (weaponColorHex != null) weaponAccentMat.color.setHex(weaponColorHex);
     if (weaponId && weaponLib) ensureWeaponMounted(weaponId);
 
+    const dt = Math.min(0.05, Math.max(0.001, delta));
+    tpShotAge = Math.min(10, tpShotAge + dt);
+    tpRecoil = THREE.MathUtils.damp(tpRecoil, 0, 9.2, dt);
+    tpRecoilKick = THREE.MathUtils.damp(tpRecoilKick, 0, 10.5, dt);
+    tpActionKick = THREE.MathUtils.damp(tpActionKick, 0, 16.0, dt);
+
+    // Fade 3rd-person muzzle flash smoothly so it stays unmistakably readable on 30-60 FPS screens
+    if (tpFlashTimer > 0) {
+      tpFlashTimer = Math.max(0, tpFlashTimer - dt);
+      if (tpFlashWeapon) {
+        const t = tpFlashDuration > 0 ? tpFlashTimer / tpFlashDuration : 0;
+        if (t <= 0) {
+          tpFlashWeapon.visible = false;
+        } else if (Array.isArray(tpFlashWeapon.userData?.materials)) {
+          const alpha = Math.min(1, Math.pow(t, 0.72));
+          for (const mat of tpFlashWeapon.userData.materials) mat.opacity = alpha;
+        }
+      }
+    }
+
+    // Drive mechanical gun parts on the 3rd-person weapon (slide/bolt blowback, pump rack, drum, reload mag!)
+    const activeEntry = mountedWeapons.get(currentWeaponId);
+    const activeModel = activeEntry?.model;
+    if (activeModel?.userData) {
+      const { actionPart: ap, reloadPart: rp, drumPart, spec } = activeModel.userData;
+      const boltDist = spec?.handling?.boltDist ?? 0.045;
+      if (ap) {
+        if (currentWeaponId === "scrap-shotgun" && tpLastShotId === currentWeaponId && tpShotAge >= 0.14 && tpShotAge <= 0.40) {
+          const p = Math.sin(((tpShotAge - 0.14) / 0.26) * Math.PI);
+          ap.position.z = boltDist * p;
+        } else if (reloading && reloadProgress > 0.72 && reloadProgress < 0.94) {
+          const rack = Math.sin(((reloadProgress - 0.72) / 0.22) * Math.PI);
+          ap.position.z = boltDist * rack;
+        } else {
+          ap.position.z = boltDist * tpActionKick;
+        }
+      }
+      if (drumPart && currentWeaponId === "void-scatter") {
+        tpDrumAngle = THREE.MathUtils.damp(tpDrumAngle, tpDrumTarget, 16, dt);
+        drumPart.rotation.z = tpDrumAngle;
+      }
+      if (rp) {
+        if (reloading) {
+          // Physically drop magazine out (0.14..0.52), bring fresh mag up & seat it (0.52..0.72)
+          let drop = 0;
+          if (reloadProgress > 0.14 && reloadProgress < 0.74) {
+            const p = (reloadProgress - 0.14) / 0.60;
+            drop = Math.sin(p * Math.PI);
+          }
+          rp.position.y = -0.18 * drop;
+          rp.position.z = 0.03 * drop;
+          rp.rotation.x = 0.22 * drop;
+        } else {
+          rp.position.set(0, 0, 0);
+          rp.rotation.set(0, 0, 0);
+        }
+      }
+    }
+
+    const combinedRecoil = Math.min(1.5, Math.max(recoil || 0, tpRecoil * tpRecoilKick));
     const clampMove = Math.min(1, moveAmt);
     const stride = Math.sin(walkPhase) * 0.58 * clampMove;
     const leftKneeLift = Math.max(0, -Math.sin(walkPhase)) * 0.64 * clampMove;
@@ -1133,18 +1280,22 @@ export function createOperativeCharacter(lib, {
       rightLeg.foot.rotation.x = -rightKneeLift * 0.40 - 0.04 * idleBlend;
     }
 
+    const clampedPitch = THREE.MathUtils.clamp(pitch, -0.85, 0.85);
     const breath = Math.sin(elapsed * 2.1) * 0.010;
     const bounce = airborne ? 0 : Math.abs(Math.cos(walkPhase)) * 0.024 * clampMove;
-    const stanceTwist = showFull && !carriedEnemy ? (introActive ? 0.14 : 0.24) : 0;
+    const reloadBlend = reloading ? Math.sin(THREE.MathUtils.clamp(reloadProgress, 0, 1) * Math.PI) : 0;
+    const combatEngage = Math.max(THREE.MathUtils.clamp(ads || 0, 0, 1), firing ? 0.65 : 0, Math.min(1, combinedRecoil * 1.1));
+    const stanceTwist = showFull && !carriedEnemy ? (introActive ? 0.14 : 0.22 + combatEngage * 0.06) : 0;
     upperBody.position.y = bounce + breath;
-    upperBody.rotation.y = stanceTwist + Math.sin(walkPhase) * 0.050 * clampMove;
-    upperBody.rotation.x = clampMove * 0.045 - recoil * 0.035;
+    upperBody.rotation.y = stanceTwist + Math.sin(walkPhase) * 0.045 * clampMove - combinedRecoil * 0.09;
+    // Upper torso pitches slightly with aim + visibly braces backward on each shot!
+    upperBody.rotation.x = clampMove * 0.045 + clampedPitch * 0.20 - combinedRecoil * 0.14;
 
-    // Subtle human head tracking inside helmet (slightly less tilt since neck ring constrains big pitches)
-    head.rotation.x = pitch * 0.38;
-    head.rotation.y = -upperBody.rotation.y * 0.85 + (introActive ? Math.sin(elapsed * 1.4) * 0.08 : 0);
+    // Helmet tracks player's true look pitch cleanly
+    head.rotation.x = clampedPitch * 0.48 - combinedRecoil * 0.045;
+    head.rotation.y = -upperBody.rotation.y * 0.88 + (introActive ? Math.sin(elapsed * 1.4) * 0.08 : 0);
 
-    const aimKick = recoil * 0.14;
+    const aimKick = combinedRecoil * 0.42;
     if (introActive) {
       // HEROIC ASTRONAUT LOW-READY: Holding the real Pulse Rifle diagonally across chest with BOTH hands!
       rightArm.shoulder.rotation.set(0.22, 0.36, 0.20);
@@ -1152,13 +1303,61 @@ export function createOperativeCharacter(lib, {
       weaponPivot.position.set(-0.012, -0.044, -0.016);
       weaponPivot.rotation.set(-Math.PI * 0.42, 0.34, -0.10);
     } else if (showFull) {
-      // 3P / CO-OP COMBAT STANCE: Shouldered cleanly aiming straight down -Z!
-      rightArm.shoulder.rotation.set(0.60 + pitch * 0.48 + aimKick, 0.16, 0.12);
-      rightArm.elbow.rotation.set(0.98 + pitch * 0.18 - aimKick * 0.4, 0.10, -0.06);
+      // 3P / CO-OP COMBAT STANCE: Shouldered at chest/eye firing weld, punching back visibly on every shot!
+      const armPitch = clampedPitch * 0.68;
+      rightArm.shoulder.rotation.set(
+        0.78 + armPitch + aimKick + combatEngage * 0.14 - reloadBlend * 0.34,
+        0.16 + combatEngage * 0.06 + reloadBlend * 0.24,
+        0.12 - combatEngage * 0.04 + reloadBlend * 0.14
+      );
+      rightArm.elbow.rotation.set(
+        0.86 + clampedPitch * 0.14 - aimKick * 0.52 + combatEngage * 0.08 + reloadBlend * 0.26,
+        0.10 + reloadBlend * 0.18,
+        -0.06
+      );
       weaponPivot.position.set(-0.012, -0.044, -0.016);
-      weaponPivot.rotation.set(-Math.PI * 0.5, -0.10, 0.02);
+
+      if (reloadBlend > 0.02) {
+        // Visible 3P tactical reload tilt across chest so teammates immediately see you reloading!
+        weaponPivot.rotation.set(
+          -Math.PI * 0.46 + reloadBlend * 0.22,
+          0.32 * reloadBlend,
+          -0.38 * reloadBlend
+        );
+      } else {
+        // EXACT QUATERNION BARREL ALIGNMENT:
+        // Points the weapon barrel (-Z) 100.0% straight down the shooter's true aim pitch & yaw
+        // plus crisp physical muzzle climb & shoulder recoil kickback on every shot!
+        group.updateMatrixWorld(true);
+        const effPitch = THREE.MathUtils.clamp(clampedPitch + combinedRecoil * 0.24, -1.15, 1.15);
+        const cosP = Math.cos(effPitch);
+        const sinP = Math.sin(effPitch);
+        _aimZ.set(0, -sinP, cosP).normalize(); // +Z = opposite of barrel (-Z)
+        _aimX.crossVectors(_ikWorldUp, _aimZ);
+        if (_aimX.lengthSq() < 1e-5) _aimX.set(1, 0, 0);
+        else _aimX.normalize();
+        _aimY.crossVectors(_aimZ, _aimX).normalize();
+        _aimMat.makeBasis(_aimX, _aimY, _aimZ);
+        _aimLocalQ.setFromRotationMatrix(_aimMat);
+
+        if (combinedRecoil > 0.005) {
+          _aimRollQ.setFromAxisAngle(_aimZ, tpRecoilSign * combinedRecoil * 0.095);
+          _aimLocalQ.premultiply(_aimRollQ);
+        }
+
+        group.getWorldQuaternion(_groupWorldQ);
+        rightArm.hand.getWorldQuaternion(_handWorldQ);
+        _invHandQ.copy(_handWorldQ).invert();
+        weaponPivot.quaternion.copy(_invHandQ).multiply(_groupWorldQ).multiply(_aimLocalQ);
+
+        // Physical backward recoil slam along barrel axis into astronaut's shoulder!
+        if (combinedRecoil > 0.005) {
+          _kickLocal.set(0, 0, combinedRecoil * 0.095).applyQuaternion(weaponPivot.quaternion);
+          weaponPivot.position.add(_kickLocal);
+        }
+      }
     } else {
-      rightArm.shoulder.rotation.set(Math.PI * 0.5 + pitch * 0.65, 0, 0.04);
+      rightArm.shoulder.rotation.set(Math.PI * 0.5 + clampedPitch * 0.65, 0, 0.04);
       rightArm.elbow.rotation.set(0.25, 0, 0);
       leftArm.shoulder.rotation.set(-stride * 0.40, 0, 0.06);
       leftArm.elbow.rotation.set(0.32, 0, 0);
@@ -1170,7 +1369,15 @@ export function createOperativeCharacter(lib, {
       leftArm.elbow.rotation.set(0.62, 0, 0);
     } else {
       upperBody.updateMatrixWorld(true);
-      foregripAnchor.getWorldPosition(_ikWorldPt);
+      if (reloading && activeEntry?.magAnchorLocal && reloadProgress > 0.12 && reloadProgress < 0.88) {
+        // Left hand leaves foregrip to physically pull spent mag down to belt & slam fresh mag in!
+        const reach = Math.sin(((reloadProgress - 0.12) / 0.76) * Math.PI);
+        _reloadAnchor.position.copy(activeEntry.magAnchorLocal);
+        _reloadAnchor.position.y -= 0.14 * reach;
+        _reloadAnchor.getWorldPosition(_ikWorldPt);
+      } else {
+        foregripAnchor.getWorldPosition(_ikWorldPt);
+      }
       _upperInvMat.copy(upperBody.matrixWorld).invert();
       _ikTargetLocal.copy(_ikWorldPt).applyMatrix4(_upperInvMat);
       solveTwoBoneArmIK(
@@ -1204,6 +1411,8 @@ export function createOperativeCharacter(lib, {
     weaponPivot,
     weaponAccentMat,
     ensureWeaponMounted,
+    triggerShot,
+    getMuzzleWorldPosition,
     updatePose,
     dispose,
   };

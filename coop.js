@@ -199,20 +199,25 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       pendingRelayEvents.splice(0, pendingRelayEvents.length - 48);
     }
     if (URGENT_EVENT_TYPES.has(payload?.type)) {
-      triggerUrgentSync();
+      triggerUrgentSync(22);
+    } else if (payload?.type === "shot" || payload?.type === "reload") {
+      // Flush teammate gunshots & reloads briskly (~55ms) while coalescing rapid-fire bursts into 1 batch
+      triggerUrgentSync(55);
     }
   }
 
-  function triggerUrgentSync() {
+  function triggerUrgentSync(delayMs = 22) {
     if (!state.connected || syncInFlight) return;
     if (syncTimer) {
+      // Do not delay an already-sooner urgent flush!
+      if (delayMs > 25) return;
       window.clearTimeout(syncTimer);
       syncTimer = 0;
     }
     syncTimer = window.setTimeout(() => {
       syncTimer = 0;
       runSyncTick();
-    }, 22);
+    }, delayMs);
   }
 
   // -------------------------------------------------------------------------
@@ -425,15 +430,15 @@ export function createCoopClient({ onStatus, onMessage, onPeerLeft, onRosterChan
       return;
     }
 
-    // Host relays P2P player-state / shot packets to other connected P2P clients
-    if (viaP2P && state.mode === "host" && (data.type === "player-state" || data.type === "shot")) {
+    // Host relays P2P player-state / shot / reload packets to other connected P2P clients
+    if (viaP2P && state.mode === "host" && (data.type === "player-state" || data.type === "shot" || data.type === "reload")) {
       const stamped = { ...data, id: fromId };
       for (const [peerId, link] of p2pLinks.entries()) {
         if (peerId === fromId || !link.open) continue;
         safeDcSend(link.dc, stamped);
       }
-      // If any client is still on HTTPS relay, forward shots through relay too
-      if (data.type === "shot") {
+      // If any client is still on HTTPS relay, forward shots & reloads through relay too
+      if (data.type === "shot" || data.type === "reload") {
         for (const memberId of roster.keys()) {
           if (memberId === state.localId || memberId === fromId) continue;
           if (!p2pLinks.get(memberId)?.open) {

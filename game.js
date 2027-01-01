@@ -5445,7 +5445,16 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
       localSlot: coop?.state?.localSlot ?? 0,
       roster: coop?.getRoster?.() || [],
       remotePlayers: Array.from(remotePlayers.values()).map((a) => ({
-        id: a.id, name: a.name, x: +a.group.position.x.toFixed(2), z: +a.group.position.z.toFixed(2), alive: a.alive !== false,
+        id: a.id,
+        name: a.name,
+        x: +a.group.position.x.toFixed(2),
+        z: +a.group.position.z.toFixed(2),
+        yaw: +a.group.rotation.y.toFixed(2),
+        pitch: +(a.currentPitch || 0).toFixed(2),
+        weaponId: a.weaponId || PRIMARY_WEAPON.id,
+        shotsReceived: a.shotsReceived || 0,
+        reloading: Boolean(a.reloading),
+        alive: a.alive !== false,
       })),
       enemiesCount: enemies.filter((e) => e.alive && !e.tamed).length,
       dyingCount: enemies.filter((e) => e.dying).length,
@@ -5489,6 +5498,61 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
     },
     qaCoopCompleteWave: () => {
       if (coop?.isHost()) completeWave();
+    },
+    qaCoopPositionAndShoot: ({ pos, lookAt, weaponId, reloadOnly = false } = {}) => {
+      if (introActive) finishIntroCinematic();
+      if (Array.isArray(pos)) camera.position.set(pos[0], pos[1], pos[2]);
+      if (Array.isArray(lookAt)) {
+        const dx = lookAt[0] - camera.position.x;
+        const dy = lookAt[1] - camera.position.y;
+        const dz = lookAt[2] - camera.position.z;
+        const horiz = Math.hypot(dx, dz) || 1e-4;
+        camera.rotation.order = "YXZ";
+        camera.rotation.y = Math.atan2(-dx, -dz);
+        camera.rotation.x = Math.atan2(dy, horiz);
+        camera.rotation.z = 0;
+        camera.updateMatrixWorld(true);
+      }
+      if (weaponId && weaponId !== activeWeapon().id) {
+        const found = SLOT_WEAPONS.find((w) => w.id === weaponId);
+        if (found) {
+          secondaryWeapon = found;
+          secondaryAmmo = found.mag;
+          activeWeaponSlot = 1;
+          ammo = found.mag;
+          if (typeof syncWeaponModels === "function") syncWeaponModels();
+        } else if (weaponId === PRIMARY_WEAPON.id) {
+          activeWeaponSlot = 0;
+          ammo = primaryAmmo;
+          if (typeof syncWeaponModels === "function") syncWeaponModels();
+        }
+      }
+      if (reloadOnly) {
+        const w = activeWeapon();
+        const dur = reloadDurationForWeapon(w);
+        reloading = true;
+        reloadStartedAt = performance.now();
+        _coopLastPlayerSend = 0;
+        if (coop?.isActive()) {
+          coop.broadcast({ type: "reload", weaponId: w.id, duration: +dur.toFixed(2) });
+        }
+        return { ok: true, reloading: true };
+      }
+      lastShot = 0;
+      const prevMobile = mobilePlaying;
+      mobilePlaying = true;
+      const prevMatch = mobileLandscapeQuery.matches;
+      // Temporarily allow shoot() in headless Chrome without pointer lock
+      const origGameplay = controls.isLocked;
+      try {
+        controls.isLocked = true;
+        shoot();
+      } finally {
+        controls.isLocked = origGameplay;
+        mobilePlaying = prevMobile;
+      }
+      _coopLastPlayerSend = 0;
+      return { ok: true, weaponId: activeWeapon().id, ammo };
     },
   };
 }
@@ -6139,12 +6203,12 @@ function createImpact(point, weapon = PRIMARY_WEAPON, hit = null) {
   weaponVfx?.spawnImpactVfx(point, weapon, hit, preset);
 }
 
-function createTracer(start, end, weaponOrColor = 0x3df5e0, isFirstPellet = true) {
+function createTracer(start, end, weaponOrColor = 0x3df5e0, isFirstPellet = true, forceShow = false) {
   const preset = GRAPHICS_PRESETS[activeGraphicsPreset];
   tracerSequence += 1;
   const weapon = typeof weaponOrColor === "object" && weaponOrColor ? weaponOrColor : null;
   const id = weapon?.id || "pulse-rifle";
-  if (id !== "solaris-railgun" && preset.tracerStride > 1 && tracerSequence % preset.tracerStride !== 0) return;
+  if (!forceShow && id !== "solaris-railgun" && preset.tracerStride > 1 && tracerSequence % preset.tracerStride !== 0) return;
   weaponVfx?.spawnShotVfx(start, end, weaponOrColor, preset, isFirstPellet);
 }
 
@@ -6183,6 +6247,7 @@ function shoot() {
     povDetail,
     enableCasings: activeGraphicsPreset !== "very-low",
   });
+  playerOperative?.triggerShot({ weaponId: weapon.id });
   crosshair.classList.add("firing");
   window.setTimeout(() => {
     crosshair.classList.remove("firing");
@@ -6191,6 +6256,7 @@ function shoot() {
 
   activeMuzzle.getWorldPosition(_tracerStart);
   const pellets = weapon.pellets || 1;
+  const coopPelletEnds = coop?.isActive() ? [] : null;
   for (let p = 0; p < pellets; p += 1) {
     const effectiveSpread = weapon.spread * (1 - adsAmount * 0.68);
     if (pellets > 1 || effectiveSpread > 0) {
@@ -6220,13 +6286,13 @@ function shoot() {
     if (hit) _tracerEnd.copy(hit.point);
     else _tracerEnd.copy(ray.origin).addScaledVector(ray.direction, raycaster.far);
     createTracer(_tracerStart, _tracerEnd, weapon, p === 0);
-    if (coop?.isActive()) {
-      coop.broadcast({
-        type: "shot",
-        sx: +_tracerStart.x.toFixed(2), sy: +_tracerStart.y.toFixed(2), sz: +_tracerStart.z.toFixed(2),
-        ex: +_tracerEnd.x.toFixed(2), ey: +_tracerEnd.y.toFixed(2), ez: +_tracerEnd.z.toFixed(2),
-        weaponId: weapon.id,
-      });
+    if (coopPelletEnds) {
+      coopPelletEnds.push([
+        +_tracerEnd.x.toFixed(2),
+        +_tracerEnd.y.toFixed(2),
+        +_tracerEnd.z.toFixed(2),
+        hit ? 1 : 0,
+      ]);
     }
     if (hit) {
       createImpact(hit.point, weapon, hit);
@@ -6238,6 +6304,23 @@ function shoot() {
         damageAbilityEffect(hit.object.userData.abilityEffect, weapon.damage);
       }
     }
+  }
+  if (coopPelletEnds && coopPelletEnds.length > 0) {
+    camera.getWorldDirection(_tpForward);
+    const shotPitch = Math.asin(THREE.MathUtils.clamp(_tpForward.y, -0.95, 0.95));
+    const shotYaw = Math.hypot(_tpForward.x, _tpForward.z) > 1e-4
+      ? Math.atan2(-_tpForward.x, -_tpForward.z)
+      : 0;
+    coop.broadcast({
+      type: "shot",
+      weaponId: weapon.id,
+      yaw: +shotYaw.toFixed(3),
+      pitch: +shotPitch.toFixed(3),
+      sx: +_tracerStart.x.toFixed(2),
+      sy: +_tracerStart.y.toFixed(2),
+      sz: +_tracerStart.z.toFixed(2),
+      ends: coopPelletEnds,
+    });
   }
   if (ammo === 0 && !noReloadMode) statusEl.textContent = "Magazine empty - press R";
 }
@@ -6265,6 +6348,13 @@ function reload() {
   reloadSoundStage=1;
   statusEl.textContent = `Reloading ${weapon.name}`;
   playReloadSound(0, weapon);
+  if (coop?.isActive()) {
+    coop.broadcast({
+      type: "reload",
+      weaponId: weapon.id,
+      duration: +reloadDurationForWeapon(weapon).toFixed(2),
+    });
+  }
 }
 
 function toggleMusic() {
@@ -11530,7 +11620,11 @@ function updatePlayerCharacter(delta, elapsed) {
   }
   const pitch = _devQaCharOverride?.headPitch != null ? _devQaCharOverride.headPitch : THREE.MathUtils.clamp(camera.rotation.x, -0.55, 0.55);
 
+  const currentReloadProgress = reloading
+    ? THREE.MathUtils.clamp((performance.now() - reloadStartedAt) / (reloadDurationForWeapon(activeWeapon()) * 1000), 0, 1)
+    : 0;
   playerOperative.updatePose({
+    delta,
     elapsed,
     moveAmt,
     walkPhase: playerWalkPhase,
@@ -11540,18 +11634,24 @@ function updatePlayerCharacter(delta, elapsed) {
     showFull,
     carriedEnemy: Boolean(carriedEnemy),
     recoil,
+    ads: adsAmount,
+    reloading,
+    reloadProgress: currentReloadProgress,
     weaponColorHex: activeWeapon().color,
     weaponId: activeWeapon().id,
   });
 }
 
-// --- PeerJS Co-op Multiplayer Integration ($0 P2P, host-authoritative enemies) ---
+// --- Hybrid Co-op Multiplayer Integration (Cloudflare D1 HTTPS Relay + Native WebRTC P2P) ---
 let nextEnemyNetId = 1;
-const remotePlayers = new Map(); // peerId -> { group, leftLeg, rightLeg, rightArm, gunAccent, targetPos, targetYaw, targetPitch, walking, airborne, walkPhase, name }
+const remotePlayers = new Map(); // peerId -> { group, operative, gunAccent, targetPos, targetYaw, targetPitch, walking, airborne, walkPhase, ads, reloading, reloadProgress, shotsReceived, name }
 const remoteEnemies = new Map(); // netId -> enemy
 const _coopTeamColors = [0x43f4d0, 0x55b8ff, 0xffd76a, 0xc47dff];
 const _coopTempStart = new THREE.Vector3();
 const _coopTempEnd = new THREE.Vector3();
+const _remoteMuzzleLight = new THREE.PointLight(0x43f4d0, 0, 8.5, 1.8);
+scene.add(_remoteMuzzleLight);
+let _remoteMuzzleLightTimer = 0;
 let _coopLastPlayerSend = 0;
 let _coopLastEnemySend = 0;
 
@@ -11620,6 +11720,7 @@ function createRemotePlayerAvatar(id, name = "TEAMMATE") {
     alive: true,
     weaponId: PRIMARY_WEAPON.id,
     targetPos: new THREE.Vector3(0, 0, 14),
+    prevPos: new THREE.Vector3(0, 0, 14),
     targetYaw: 0,
     targetPitch: 0,
     currentPitch: 0,
@@ -11627,6 +11728,12 @@ function createRemotePlayerAvatar(id, name = "TEAMMATE") {
     walking: false,
     airborne: false,
     walkPhase: 0,
+    ads: 0,
+    reloading: false,
+    reloadProgress: 0,
+    firing: false,
+    shotsReceived: 0,
+    nextShotAt: 0,
   };
   remotePlayers.set(id, avatar);
   return avatar;
@@ -11717,31 +11824,154 @@ function enterCoopMatch({ isAutoStart = false } = {}) {
   }, 160);
 }
 
+function playRemoteShotEffect(avatar, msg) {
+  const w = msg.weaponId === "pulse-rifle"
+    ? PRIMARY_WEAPON
+    : SLOT_WEAPONS.find((entry) => entry.id === msg.weaponId) || PRIMARY_WEAPON;
+
+  const ends = Array.isArray(msg.ends) && msg.ends.length > 0
+    ? msg.ends
+    : [[Number(msg.ex) || 0, Number(msg.ey) || 0, Number(msg.ez) || 0, 0]];
+
+  if (avatar && avatar.alive !== false) {
+    avatar.weaponId = w.id;
+    avatar.reloading = false;
+    avatar.reloadProgress = 0;
+    avatar.shotsReceived = (avatar.shotsReceived || 0) + 1;
+    avatar.operative?.ensureWeaponMounted(w.id);
+
+    // Align remote astronaut's yaw & pitch cleanly to the exact shot direction!
+    if (typeof msg.yaw === "number" && Number.isFinite(msg.yaw)) {
+      avatar.targetYaw = msg.yaw;
+      avatar.group.rotation.y = _lerpAngle(avatar.group.rotation.y, msg.yaw, 0.85);
+    } else if (ends[0]) {
+      const dx = ends[0][0] - avatar.group.position.x;
+      const dz = ends[0][2] - avatar.group.position.z;
+      if (dx * dx + dz * dz > 0.04) {
+        const aimY = Math.atan2(-dx, -dz);
+        avatar.targetYaw = aimY;
+        avatar.group.rotation.y = _lerpAngle(avatar.group.rotation.y, aimY, 0.85);
+      }
+    }
+    if (typeof msg.pitch === "number" && Number.isFinite(msg.pitch)) {
+      avatar.targetPitch = msg.pitch;
+      avatar.currentPitch = THREE.MathUtils.lerp(avatar.currentPitch || 0, msg.pitch, 0.85);
+    }
+
+    // Trigger visible 3rd-person recoil punch, reciprocating bolt/slide, and 3D muzzle flash!
+    avatar.operative?.triggerShot({ weaponId: w.id });
+    avatar.operative?.updatePose({
+      delta: 0.016,
+      elapsed: clock.elapsedTime,
+      moveAmt: avatar.moveBlend || 0,
+      walkPhase: avatar.walkPhase || 0,
+      airborne: Boolean(avatar.airborne),
+      pitch: avatar.currentPitch || 0,
+      introActive: false,
+      showFull: true,
+      ads: avatar.ads || 0,
+      firing: true,
+      reloading: false,
+      reloadProgress: 0,
+      weaponId: w.id,
+    });
+    avatar.operative.getMuzzleWorldPosition(_coopTempStart);
+
+    // Momentary dynamic muzzle light illuminating the shooting teammate & nearby terrain
+    if (GRAPHICS_PRESETS[activeGraphicsPreset].povDetail > 0) {
+      _remoteMuzzleLight.color.setHex(w.color || 0x43f4d0);
+      _remoteMuzzleLight.position.copy(_coopTempStart);
+      _remoteMuzzleLight.intensity = (w.id === "solaris-railgun" || w.id === "scrap-shotgun" || w.id === "void-scatter") ? 5.2 : 3.6;
+      _remoteMuzzleLightTimer = 0.12;
+    }
+  } else {
+    _coopTempStart.set(Number(msg.sx) || 0, Number(msg.sy) || 1.4, Number(msg.sz) || 0);
+  }
+
+  for (let i = 0; i < ends.length; i += 1) {
+    const pt = ends[i];
+    if (!Array.isArray(pt) || pt.length < 3) continue;
+    _coopTempEnd.set(Number(pt[0]) || 0, Number(pt[1]) || 0, Number(pt[2]) || 0);
+    // forceShow=true so remote teammate bullets are ALWAYS visible even on Low/Very Low graphics!
+    createTracer(_coopTempStart, _coopTempEnd, w, i === 0, true);
+    if (pt[3]) {
+      createImpact(_coopTempEnd, w);
+    }
+  }
+
+  // Distance-attenuated real firearm sound from the teammate's position!
+  if (audioContext && audioContext.state === "running") {
+    const dist = _coopTempStart.distanceTo(camera.position);
+    if (dist < 48) {
+      const vol = THREE.MathUtils.clamp(0.62 * (1 - dist / 48), 0.08, 0.58);
+      weaponAudio.playShot(w, { volumeScale: vol, isRemote: true });
+    }
+  }
+}
+
 function handleCoopMessage(msg) {
   if (!msg) return;
   if (msg.type === "player-state" && msg.id && msg.id !== coop.state.localId) {
     let avatar = remotePlayers.get(msg.id);
+    const isNew = !avatar;
     if (!avatar) avatar = createRemotePlayerAvatar(msg.id, msg.name || "TEAMMATE");
     avatar.targetPos.set(msg.x || 0, msg.y || 0, msg.z || 0);
+    if (isNew) {
+      avatar.group.position.copy(avatar.targetPos);
+      avatar.prevPos.copy(avatar.targetPos);
+      avatar.group.rotation.y = msg.yaw || 0;
+      avatar.currentPitch = msg.pitch || 0;
+    }
     avatar.targetYaw = msg.yaw || 0;
     avatar.targetPitch = msg.pitch || 0;
     avatar.walking = Boolean(msg.walking);
     avatar.airborne = Boolean(msg.airborne);
     avatar.alive = msg.alive !== false;
     avatar.group.visible = avatar.alive;
+    avatar.ads = Number(msg.ads) || 0;
+    const nowMs = performance.now();
+    if (msg.reloading) {
+      avatar.reloading = true;
+      avatar.reloadProgress = Math.max(avatar.reloadProgress || 0, Number(msg.reloadProgress) || 0);
+    } else if (!avatar.reloadEventAt || nowMs - avatar.reloadEventAt > 650) {
+      avatar.reloading = false;
+      avatar.reloadProgress = 0;
+    }
+    avatar.firing = Boolean(msg.firing);
     if (typeof msg.points === "number") avatar.points = msg.points;
     if (msg.name) avatar.name = msg.name;
     if (msg.weaponId) avatar.weaponId = msg.weaponId;
     if (msg.weaponColor) avatar.gunAccent.color.setHex(msg.weaponColor);
     return;
   }
+  if (msg.type === "reload" && msg.id !== coop.state.localId) {
+    const avatar = remotePlayers.get(msg.id);
+    if (avatar) {
+      if (msg.weaponId) {
+        avatar.weaponId = msg.weaponId;
+        avatar.operative?.ensureWeaponMounted(msg.weaponId);
+      }
+      avatar.reloading = true;
+      avatar.reloadProgress = 0;
+      avatar.reloadDuration = Math.max(0.8, Number(msg.duration) || 1.9);
+      avatar.reloadEventAt = performance.now();
+    }
+    return;
+  }
   if (msg.type === "shot" && msg.id !== coop.state.localId) {
-    _coopTempStart.set(msg.sx || 0, msg.sy || 0, msg.sz || 0);
-    _coopTempEnd.set(msg.ex || 0, msg.ey || 0, msg.ez || 0);
-    const w = msg.weaponId === "pulse-rifle"
-      ? PRIMARY_WEAPON
-      : SLOT_WEAPONS.find((entry) => entry.id === msg.weaponId) || PRIMARY_WEAPON;
-    createTracer(_coopTempStart, _coopTempEnd, w);
+    const avatar = remotePlayers.get(msg.id) || null;
+    const now = performance.now();
+    // Stagger batched full-auto shots arriving in the same CLOUD relay poll so bursts animate rhythmically!
+    if (avatar && avatar.nextShotAt > now) {
+      const delay = Math.min(180, avatar.nextShotAt - now);
+      avatar.nextShotAt = now + delay + 62;
+      window.setTimeout(() => {
+        if (remotePlayers.get(msg.id) === avatar) playRemoteShotEffect(avatar, msg);
+      }, delay);
+    } else {
+      if (avatar) avatar.nextShotAt = now + 52;
+      playRemoteShotEffect(avatar, msg);
+    }
     return;
   }
   if (msg.type === "enemy-projectile" && coop.isClient()) {
@@ -12239,18 +12469,44 @@ function _lerpAngle(current, target, alpha) {
 }
 
 function updateCoop(delta, elapsed) {
-  // Smoothly interpolate all remote teammates (position, yaw, pitch, weapon & articulated walk cycle)
+  if (_remoteMuzzleLightTimer > 0) {
+    _remoteMuzzleLightTimer = Math.max(0, _remoteMuzzleLightTimer - delta);
+    if (_remoteMuzzleLightTimer <= 0) _remoteMuzzleLight.intensity = 0;
+    else _remoteMuzzleLight.intensity *= Math.max(0, 1 - delta * 18);
+  }
+
+  // Smoothly interpolate all remote teammates (position, yaw, pitch, weapon, recoil, reload & walk cycle)
   const smooth = Math.min(1, delta * 14);
   for (const avatar of remotePlayers.values()) {
+    avatar.prevPos.copy(avatar.group.position);
     avatar.group.position.lerp(avatar.targetPos, smooth);
     avatar.group.rotation.y = _lerpAngle(avatar.group.rotation.y, avatar.targetYaw, smooth);
     avatar.currentPitch = THREE.MathUtils.lerp(avatar.currentPitch || 0, avatar.targetPitch || 0, smooth);
-    const targetMove = avatar.walking && !avatar.airborne ? 1 : 0;
+
+    // Animate legs whenever sender is walking OR visibly translating (works on mobile touch joysticks too!)
+    const horizStep = delta > 0.001
+      ? Math.hypot(avatar.group.position.x - avatar.prevPos.x, avatar.group.position.z - avatar.prevPos.z) / delta
+      : 0;
+    const isMoving = (avatar.walking || horizStep > 0.55) && !avatar.airborne;
+    const targetMove = isMoving ? Math.min(1.15, Math.max(0.75, horizStep / 5.5)) : 0;
     avatar.moveBlend = THREE.MathUtils.damp(avatar.moveBlend || 0, targetMove, 10, delta);
     if (avatar.moveBlend > 0.04 && !avatar.airborne) {
-      avatar.walkPhase += delta * 10.2;
+      avatar.walkPhase += delta * (7.5 + avatar.moveBlend * 3.2);
     }
+    if (avatar.reloading) {
+      const rw = avatar.weaponId === PRIMARY_WEAPON.id
+        ? PRIMARY_WEAPON
+        : SLOT_WEAPONS.find((entry) => entry.id === avatar.weaponId) || PRIMARY_WEAPON;
+      const dur = avatar.reloadDuration || reloadDurationForWeapon(rw);
+      avatar.reloadProgress = Math.min(1, (avatar.reloadProgress || 0) + delta / dur);
+      if (avatar.reloadProgress >= 1) {
+        avatar.reloading = false;
+        avatar.reloadProgress = 0;
+      }
+    }
+
     avatar.operative?.updatePose({
+      delta,
       elapsed,
       moveAmt: avatar.moveBlend,
       walkPhase: avatar.walkPhase,
@@ -12258,6 +12514,10 @@ function updateCoop(delta, elapsed) {
       pitch: avatar.currentPitch,
       introActive: false,
       showFull: true,
+      ads: avatar.ads || 0,
+      firing: Boolean(avatar.firing),
+      reloading: Boolean(avatar.reloading),
+      reloadProgress: avatar.reloadProgress || 0,
       weaponId: avatar.weaponId || PRIMARY_WEAPON.id,
     });
   }
@@ -12317,11 +12577,18 @@ function updateCoop(delta, elapsed) {
   // Broadcast local player state (~15 Hz)
   if (now - _coopLastPlayerSend >= 66) {
     _coopLastPlayerSend = now;
-    const moving = (keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD")) && coopRespawnAt === 0;
+    const moving = (
+      keys.has("KeyW") || keys.has("KeyA") || keys.has("KeyS") || keys.has("KeyD")
+      || Math.hypot(mobileMove.x, mobileMove.z) > 0.12
+    ) && coopRespawnAt === 0;
     const feetY = noClipMode ? camera.position.y - PLAYER.eyeHeight : Math.max(0, camera.position.y - PLAYER.eyeHeight);
     camera.getWorldDirection(_tpForward);
-    _tpForward.y = 0;
-    const yaw = _tpForward.lengthSq() > 1e-5 ? Math.atan2(-_tpForward.x, -_tpForward.z) : 0;
+    const truePitch = Math.asin(THREE.MathUtils.clamp(_tpForward.y, -0.95, 0.95));
+    const yaw = Math.hypot(_tpForward.x, _tpForward.z) > 1e-4 ? Math.atan2(-_tpForward.x, -_tpForward.z) : 0;
+    const curWeapon = activeWeapon();
+    const relProg = reloading
+      ? THREE.MathUtils.clamp((now - reloadStartedAt) / (reloadDurationForWeapon(curWeapon) * 1000), 0, 1)
+      : 0;
     coop.broadcast({
       type: "player-state",
       id: coop.state.localId,
@@ -12330,13 +12597,17 @@ function updateCoop(delta, elapsed) {
       y: +feetY.toFixed(2),
       z: +camera.position.z.toFixed(2),
       yaw: +yaw.toFixed(3),
-      pitch: +camera.rotation.x.toFixed(3),
-      weaponId: activeWeapon().id,
-      weaponColor: activeWeapon().color,
+      pitch: +truePitch.toFixed(3),
+      weaponId: curWeapon.id,
+      weaponColor: curWeapon.color,
       points: runPoints,
       alive: coopRespawnAt === 0 && !gameOver,
       walking: moving,
       airborne: !canJump && !noClipMode,
+      ads: +(adsAmount || 0).toFixed(2),
+      reloading: reloading ? 1 : 0,
+      reloadProgress: +relProg.toFixed(2),
+      firing: firingHeld && gameplayActive() && !reloading && (ammo > 0 || noReloadMode) ? 1 : 0,
     });
   }
 

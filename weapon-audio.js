@@ -428,7 +428,7 @@ export function createWeaponAudio({
   // PUBLIC API
   // ==========================================================================
 
-  function playShot(weapon, { isLastRound = false } = {}) {
+  function playShot(weapon, { isLastRound = false, volumeScale = 1, isRemote = false } = {}) {
     const audio = ensureBuses();
     if (!audio) return;
     preload();
@@ -436,6 +436,7 @@ export function createWeaponAudio({
     const now = ctx.currentTime;
     const id = weapon?.id || "pulse-rifle";
     const cfg = WEAPON_SAMPLE_MAP[id] || WEAPON_SAMPLE_MAP["pulse-rifle"];
+    const vol = Math.max(0.05, Math.min(1.2, Number(volumeScale) || 1));
 
     // Alternate between real firing-range takes (_a / _b) + subtle natural micro pitch variance
     const prevIdx = lastTakeIndex.get(id) ?? 1;
@@ -448,35 +449,35 @@ export function createWeaponAudio({
     const rate = 0.97 + Math.random() * 0.06;
 
     if (bufA) {
-      playBuffer(bufA, { gain: cfg.shotGain, rate, roomSend: cfg.roomSend });
+      playBuffer(bufA, { gain: cfg.shotGain * vol, rate, roomSend: cfg.roomSend * (isRemote ? 1.35 : 1) });
       // Volt Burst: real staggered 2-round duplex fire!
       if (cfg.duplexDelay) {
         const bufSecond = decodedCache.get(fileB) || bufA;
         playBuffer(bufSecond, {
-          gain: cfg.shotGain * 0.86,
+          gain: cfg.shotGain * 0.86 * vol,
           rate: rate * 1.045,
           delay: cfg.duplexDelay,
-          roomSend: cfg.roomSend * 0.7,
+          roomSend: cfg.roomSend * 0.7 * (isRemote ? 1.35 : 1),
         });
       }
       // Scrap Shotgun: real recorded post-shot pump action CHUK-CHUK!
-      if (cfg.pumpAfterShot && !isLastRound) {
+      if (cfg.pumpAfterShot && !isLastRound && !isRemote) {
         const rackBuf = decodedCache.get("pump_rack.mp3");
         if (rackBuf) {
-          playBuffer(rackBuf, { gain: 0.62, rate: 0.97 + Math.random() * 0.06, delay: cfg.pumpAfterShot });
+          playBuffer(rackBuf, { gain: 0.62 * vol, rate: 0.97 + Math.random() * 0.06, delay: cfg.pumpAfterShot });
         }
       }
     } else {
       loadSample(fileA);
-      fallbackTransient(ctx, dest, now, cfg.shotGain * 0.5);
+      fallbackTransient(ctx, dest, now, cfg.shotGain * 0.5 * vol);
     }
 
     // Trench Rifle: iconic M1 Garand metallic steel clip PING on the final round!
-    if (cfg.lastRoundPing && isLastRound) {
-      metallicPing(ctx, dest, now, [2185, 4895, 7460], 0.48, 0.24, 0.03);
+    if (cfg.lastRoundPing && isLastRound && !isRemote) {
+      metallicPing(ctx, dest, now, [2185, 4895, 7460], 0.48, 0.24 * vol, 0.03);
     }
 
-    if (cfg.casing) {
+    if (cfg.casing && !isRemote) {
       scheduleShellCasing(ctx, dest, now, cfg.casing);
     }
   }
