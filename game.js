@@ -5439,6 +5439,7 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
       code: coop?.state?.code || "",
       connected: Boolean(coop?.state?.connected),
       signalingHealthy: Boolean(coop?.isSignalingHealthy?.()),
+      transport: coop?.state?.transport || "relay",
       started: Boolean(coop?.state?.started),
       mapId: activeMapId,
       localSlot: coop?.state?.localSlot ?? 0,
@@ -5449,10 +5450,10 @@ if (typeof window !== "undefined" && (window.location.hostname === "127.0.0.1" |
       enemiesCount: enemies.filter((e) => e.alive && !e.tamed).length,
       dyingCount: enemies.filter((e) => e.dying).length,
       remoteEnemiesCount: remoteEnemies.size,
-      remoteEnemiesSample: Array.from(remoteEnemies.values()).slice(0, 4).map((e) => ({
+      remoteEnemiesSample: Array.from(remoteEnemies.values()).slice(0, 12).map((e) => ({
         netId: e.netId, typeId: e.typeId, x: +e.group.position.x.toFixed(2), z: +e.group.position.z.toFixed(2), hp: Math.ceil(e.health),
       })),
-      hostEnemiesSample: enemies.filter((e) => e.alive && !e.tamed).slice(0, 4).map((e) => ({
+      hostEnemiesSample: enemies.filter((e) => e.alive && !e.tamed).slice(0, 12).map((e) => ({
         netId: e.netId, typeId: e.typeId, x: +e.group.position.x.toFixed(2), z: +e.group.position.z.toFixed(2), hp: Math.ceil(e.health),
       })),
       projectilesCount: enemyProjectiles.length,
@@ -10173,6 +10174,7 @@ function completeWave() {
     nextWaveAt=performance.now()+30000;
     statusEl.textContent=`Final wave cleared (+$${waveBonus.toLocaleString()}) - 30 seconds to recover and process a robot`;
     if (coop?.isHost()) {
+      _coopLastEnemySend = 0;
       coop.broadcast({ type: "wave-clear", wave: currentWave, bonus: waveBonus, restore: true, nextDelayMs: 30000, finalWave: true });
       publishHostRoom();
     }
@@ -10192,12 +10194,13 @@ function completeWave() {
   statusEl.textContent = `${reward}. Next wave in 10 seconds`;
   tone(440, .15, .08, "sine");
   tone(660, .22, .06, "sine", sfxBus, .12);
+  clearTimeout(nextWaveTimer);
+  nextWaveAt=performance.now()+10000;
   if (coop?.isHost()) {
+    _coopLastEnemySend = 0;
     coop.broadcast({ type: "wave-clear", wave: currentWave, bonus: waveBonus, restore: restoreVitals, nextDelayMs: 10000, finalWave: false });
     publishHostRoom();
   }
-  clearTimeout(nextWaveTimer);
-  nextWaveAt=performance.now()+10000;
   nextWaveTimer = window.setTimeout(() => beginWave(currentWave + 1), 10000);
 }
 
@@ -11872,7 +11875,8 @@ function handleCoopMessage(msg) {
     waveActive = Boolean(msg.active);
     if (typeof msg.rem === "number") coopHostilesRemaining = msg.rem;
     if (typeof msg.prepMs === "number") {
-      nextWaveAt = msg.prepMs > 200 ? performance.now() + msg.prepMs : 0;
+      if (msg.prepMs > 200) nextWaveAt = performance.now() + msg.prepMs;
+      else if (waveActive) nextWaveAt = 0;
     }
     if (activeMapId === "beach" && typeof msg.beachTime === "number" && Number.isFinite(msg.beachTime)) {
       const diff = msg.beachTime - beachDayTime;
@@ -12015,23 +12019,8 @@ function stopRoomHeartbeat() {
 }
 
 async function publishHostRoom() {
-  if (!coop.isHost() || !coop.state.code || !coop.isSignalingHealthy()) return;
-  const customName = coopServerNameInput?.value.trim() || `${localPlayerDisplayName()}'s Server`;
-  try {
-    await fetch("/api/rooms", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        code: coop.state.code,
-        name: customName,
-        hostName: localPlayerDisplayName(),
-        mapId: coop.state.mapId || activeMapId,
-        playerCount: Math.max(1, coop.getRoster().length),
-        maxPlayers: 4,
-        wave: coop.state.started ? Math.max(1, currentWave) : 0,
-      }),
-    });
-  } catch { /* ignore transient offline errors */ }
+  // Room registration, player count, wave, started flag, and heartbeat TTL are now
+  // managed atomically by coop.js over /api/coop (zero redundant /api/rooms races).
 }
 
 async function removeHostRoom(code) {
@@ -12201,13 +12190,12 @@ coopHostBtn?.addEventListener("click", async () => {
   coopHostBtn.disabled = true;
   try {
     const selectedMap = coopMapSelectEl?.value === "beach" ? "beach" : "orbital";
+    const customName = coopServerNameInput?.value.trim() || `${localPlayerDisplayName()}'s Server`;
     applyArenaMap(selectedMap);
     const roomMapEl = document.querySelector("#coop-room-map");
     if (roomMapEl) roomMapEl.textContent = selectedMap === "beach" ? "BEACH" : "ORBITAL";
-    await coop.hostRoom(localPlayerDisplayName(), selectedMap);
-    await publishHostRoom();
+    await coop.hostRoom(localPlayerDisplayName(), selectedMap, customName);
     stopRoomHeartbeat();
-    coopHeartbeatTimer = window.setInterval(publishHostRoom, 10000);
     loadServerList();
   } catch (err) {
     updateCoopUI(err.message || "Could not create server.", "error", coop.state);
@@ -12224,24 +12212,22 @@ coopCopyBtn?.addEventListener("click", () => {
 });
 
 coopLeaveBtn?.addEventListener("click", async () => {
-  const wasHost = coop.isHost();
-  const oldCode = coop.state.code;
   stopRoomHeartbeat();
   coopDeployPromptEl?.classList.add("hidden");
   for (const id of Array.from(remotePlayers.keys())) removeRemotePlayer(id);
   clearRemoteEnemies();
-  coop.leave("Left server — returned to lobby.");
+  const leaveReq = coop.leave("Left server — returned to lobby.");
   if (matchStarted) resetGame({ clearMapSelection: true });
   else updateMenuState();
-  if (wasHost && oldCode) await removeHostRoom(oldCode);
+  await leaveReq;
   loadServerList();
 });
 
 window.addEventListener("beforeunload", () => {
-  if (coop?.isHost() && coop.state.code) {
+  if (coop?.isActive() && coop.state.code && coop.state.localId) {
     navigator.sendBeacon?.(
-      "/api/rooms",
-      new Blob([JSON.stringify({ action: "delete", code: coop.state.code })], { type: "application/json" })
+      "/api/coop",
+      new Blob([JSON.stringify({ action: "leave", code: coop.state.code, peerId: coop.state.localId })], { type: "application/json" })
     );
   }
 });

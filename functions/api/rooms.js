@@ -36,6 +36,9 @@ async function ensureRoomMapColumn(db) {
   try {
     await db.prepare("ALTER TABLE coop_rooms ADD COLUMN map_id TEXT NOT NULL DEFAULT 'orbital'").run();
   } catch { /* column already exists */ }
+  try {
+    await db.prepare("ALTER TABLE coop_rooms ADD COLUMN started INTEGER NOT NULL DEFAULT 0").run();
+  } catch { /* column already exists */ }
 }
 
 export async function onRequestGet({ env }) {
@@ -44,7 +47,7 @@ export async function onRequestGet({ env }) {
     const cutoff = Math.floor(Date.now() / 1000) - ROOM_TTL_SECONDS;
     await env.LEADERBOARD_DB.prepare("DELETE FROM coop_rooms WHERE updated_at < ?1").bind(cutoff).run();
     const result = await env.LEADERBOARD_DB.prepare(`
-      SELECT code, name, host_name, map_id, player_count, max_players, wave, updated_at
+      SELECT code, name, host_name, map_id, player_count, max_players, wave, started, updated_at
       FROM coop_rooms
       WHERE updated_at >= ?1
       ORDER BY updated_at DESC
@@ -53,7 +56,8 @@ export async function onRequestGet({ env }) {
     const rooms = (result.results ?? []).map((room) => {
       const count = Number(room.player_count || 1);
       const max = Number(room.max_players || 4);
-      const status = count >= max ? "FULL" : Number(room.wave || 0) > 0 ? "ONGOING" : "READY";
+      const isOngoing = Boolean(room.started) || Number(room.wave || 0) > 0;
+      const status = count >= max ? "FULL" : isOngoing ? "ONGOING" : "READY";
       const map_id = room.map_id === "beach" ? "beach" : "orbital";
       return { ...room, map_id, status };
     });
